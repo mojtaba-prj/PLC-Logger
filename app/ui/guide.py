@@ -225,39 +225,162 @@ dialog is open in Excel), the sample stays in memory and is written on the next
 flush after the file is closed.</div>
 
 <h3>Google Sheets mirroring</h3>
-<p>Each PLC can mirror its rows into a Google Sheet. No Google password or API key is
-needed; you create a small Apps Script web app once and paste its URL in the PLC
-storage page.</p>
+<p>Each PLC mirrors its rows into Google Sheets automatically. No Google password or
+API key is needed: deploy the receiver once and paste its URL and secret into the PLC
+storage page. The receiver creates a Google Sheet named after the local Excel file
+(for example <code>Line1_1405-09</code>) in the Google Drive of the account that
+authorized the script, and later batches keep appending to that same file.</p>
 <ol>
-<li>Open your Google Sheet → <b>Extensions → Apps Script</b>.</li>
-<li>Paste the script below, replace <code>CHANGE_ME</code> with a secret phrase and save.</li>
-<li><b>Deploy → New deployment → Web app</b>; execute as <i>Me</i> and allow access
-to <i>Anyone</i>. Copy the <code>/exec</code> URL.</li>
-<li>In the PLC → Storage → Google Sheets, paste the URL and the same secret, then save.</li>
-<li>Start collection; rows appear in a sheet named after the date in the selected
-calendar (<code>1405-09-18</code>) and the first row contains the headers.</li>
+<li>Open <b>script.google.com</b> and create a <b>new project</b>; no spreadsheet is
+needed.</li>
+<li>Delete the default code, paste the receiver script below, replace
+<code>CHANGE_ME</code> with a long random secret and save.</li>
+<li><b>Deploy → New deployment → Web app</b>: Execute as <i>Me</i>, Who has access
+<i>Anyone</i>. Click Deploy and authorize.</li>
+<li>Copy the <b>Web app URL</b>. It must end with <code>/exec</code>; the
+<code>/dev</code> link needs a Google sign-in and will not work.</li>
+<li>In PLC → Storage → Google Sheets paste the /exec URL and the same secret, press
+<b>Test connection</b>, then save.</li>
+<li>Start collection. The first batch creates the Google Sheet named after the local
+Excel file; inside it, a tab for the selected-calendar date (for example
+<code>1405-09-18</code>) receives the header row and samples. The event log reports the
+created file with a link.</li>
 </ol>
-<div class="note">If Google Sheets is unreachable, rows are queued in a local outbox
-file inside the PLC folder and retried automatically. The outbox is capped at 50 MB;
-when exceeded, the oldest queued entries are dropped with a warning in the event log.</div>
-<pre><code dir="ltr">function doPost(e) {
-  var data = JSON.parse(e.postData.contents);
-  var secret = "CHANGE_ME";
-  if (data.token !== secret) {
-    return ContentService.createTextOutput("forbidden");
+<div class="note">To use one fixed spreadsheet instead (for example a shared file),
+create it, share it with the account that authorized the script, paste its id from the
+URL into <code>SPREADSHEET_ID</code> and deploy a new version. Automatic files stay in
+the authorizing account's Drive; share them if other people need access.</div>
+<div class="note">After editing the script, publish a new version from
+Deploy → Manage deployments → Edit → Version: New version. If the tag list changes after
+a tab already has data, that tab keeps its old headers; the next date tab starts with the
+current headers.</div>
+<pre><code dir="ltr">var SECRET = 'CHANGE_ME';
+
+// Optional: paste the id to use one fixed spreadsheet for every local file.
+// Leave empty to create one Google Sheet per local Excel file automatically.
+var SPREADSHEET_ID = '';
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    if (!e) return reply(false, 'empty request');
+    if (!e.postData) return reply(false, 'empty request');
+    var data = JSON.parse(e.postData.contents);
+    if (String(data.token) !== SECRET) return reply(false, 'forbidden');
+    if (data.ping) return reply(true, 'ok');
+
+    lock.waitLock(30000);
+
+    var target = targetSpreadsheet_(data);
+    var ss = target.ss;
+
+    var cache = null;
+    var key = data.batch_id ? 'plc_' + data.batch_id : '';
+    try { cache = CacheService.getScriptCache(); } catch (ignore) {}
+    if (cache) {
+      if (key) {
+        if (cache.get(key)) return reply(true, 'duplicate', {url: ss.getUrl()});
+      }
+    }
+
+    var name = sheetName_(data.sheet || 'data');
+    var sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name);
+
+    var headers = data.headers || [];
+    var rows = data.rows || [];
+    if (headers.length) {
+      if (sh.getLastRow() === 0) {
+        sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+        sh.setFrozenRows(1);
+      }
+    }
+    if (rows.length) {
+      var width = headers.length;
+      if (!width) width = rows[0].length;
+      var out = [];
+      for (var r = 0; r &lt; rows.length; r++) {
+        var row = rows[r].slice(0, width);
+        while (row.length != width) row.push('');
+        out.push(row);
+      }
+      sh.getRange(sh.getLastRow() + 1, 1, out.length, width).setValues(out);
+    }
+    if (target.created) removeDefaultSheet_(ss, sh);
+
+    if (cache) {
+      if (key) cache.put(key, '1', 21600);
+    }
+    return reply(true, 'ok', {
+      created: target.created,
+      name: ss.getName(),
+      url: ss.getUrl(),
+    });
+  } catch (err) {
+    return reply(false, String(err));
+  } finally {
+    try { lock.releaseLock(); } catch (ignore2) {}
   }
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sh = ss.getSheetByName(data.sheet) || ss.insertSheet(data.sheet);
-  if (sh.getLastRow() === 0) sh.appendRow(data.headers);
-  if (data.rows.length > 0) {
-    sh.getRange(sh.getLastRow() + 1, 1, data.rows.length, data.headers.length)
-      .setValues(data.rows);
+}
+
+function targetSpreadsheet_(data) {
+  if (SPREADSHEET_ID) {
+    return {ss: SpreadsheetApp.openById(SPREADSHEET_ID), created: false};
   }
-  return ContentService.createTextOutput("ok");
+  var props = PropertiesService.getScriptProperties();
+  var file = String(data.file || data.sheet || 'PLC Logger');
+  var mapKey = 'sheet:' + file;
+  var id = props.getProperty(mapKey);
+  if (id) {
+    try {
+      return {ss: SpreadsheetApp.openById(id), created: false};
+    } catch (err) {
+      props.deleteProperty(mapKey);
+    }
+  }
+  var title = file.replace(/\\.xlsx$/i, '').substring(0, 100);
+  if (!title) title = 'PLC Logger';
+  var ss = SpreadsheetApp.create(title);
+  props.setProperty(mapKey, ss.getId());
+  return {ss: ss, created: true};
+}
+
+function sheetName_(value) {
+  var name = String(value).replace(/[\\[\\]:*?\\/\\\\]/g, '-').substring(0, 100);
+  return name || 'data';
+}
+
+function removeDefaultSheet_(ss, keep) {
+  var all = ss.getSheets();
+  for (var i = 0; i &lt; all.length; i++) {
+    var sheet = all[i];
+    if (sheet.getName() !== keep.getName()) {
+      if (sheet.getLastRow() === 0) {
+        try { ss.deleteSheet(sheet); } catch (ignore) {}
+      }
+    }
+  }
+}
+
+function doGet() {
+  return reply(true, 'PLC Logger receiver is running');
+}
+
+function reply(ok, message, extra) {
+  var body = {ok: ok, message: message};
+  if (extra) {
+    if (extra.created) body.created = true;
+    if (extra.name) body.name = extra.name;
+    if (extra.url) body.url = extra.url;
+  }
+  return ContentService
+    .createTextOutput(JSON.stringify(body))
+    .setMimeType(ContentService.MimeType.JSON);
 }</code></pre>
-<div class="note">Failed uploads are retried twice; a temporary network error is logged
-and syncing resumes automatically. Change the deployment URL or secret only while the
-PLC is stopped.</div>
+<div class="note">The app follows Google's POST redirects, retries only temporary
+failures and queues rows locally (50 MB cap) when Google is unreachable. If the app
+shows “Google returned a sign-in page”, the deployment access is not <i>Anyone</i>;
+update the deployment and press Test connection again.</div>
 
 <h2>8. Status, log and errors</h2>
 <table>
@@ -505,39 +628,161 @@ NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همچنان فو�
 باشد)، نمونه در حافظه می‌ماند و در ذخیره موقت بعدی پس از بستن فایل نوشته می‌شود.</div>
 
 <h3>همگام‌سازی با Google Sheets</h3>
-<p>هر PLC می‌تواند سطرهای خود را در یک گوگل شیت هم ثبت کند. به رمز گوگل یا کلید API
-نیازی نیست؛ یک بار یک Web App از Apps Script می‌سازید و آدرس آن را در صفحه ذخیره‌سازی
-PLC وارد می‌کنید.</p>
+<p>هر PLC سطرهایش را به‌صورت خودکار در Google Sheets ثبت می‌کند. به رمز گوگل یا کلید
+API نیازی نیست: یک بار گیرنده را منتشر کنید و آدرس <code>/exec</code> و همان رمز را در
+صفحهٔ ذخیره‌سازی PLC وارد کنید. گیرنده برای هر فایل اکسل محلی یک Google Sheet هم‌نام
+(مثلاً <code>Line1_1405-09</code>) در Google Drive حسابی که اسکریپت را تأیید کرده
+می‌سازد و دسته‌های بعدی را به همان فایل اضافه می‌کند.</p>
 <ol>
-<li>گوگل شیت خود را باز کنید → <b>Extensions → Apps Script</b>.</li>
-<li>کد زیر را جای‌گذاری کنید، عبارت <code>CHANGE_ME</code> را با یک رمز دلخواه عوض
-کنید و ذخیره کنید.</li>
-<li><b>Deploy → New deployment → Web app</b>؛ اجرا به‌عنوان <i>Me</i> و دسترسی
-<i>Anyone</i>. آدرس <code>/exec</code> را کپی کنید.</li>
-<li>در PLC → ذخیره‌سازی → Google Sheets، آدرس و همان رمز را وارد و ذخیره کنید.</li>
-<li>جمع‌آوری را شروع کنید؛ سطرها در شیتی به نام تاریخ (تقویم انتخابی، مثل
-<code>1405-09-18</code>) و سطر اول شامل سرستون‌ها ثبت می‌شوند.</li>
+<li><b>script.google.com</b> را باز کنید و یک <b>پروژهٔ جدید</b> بسازید؛ به فایل شیت
+از قبل ساخته‌شده نیازی نیست.</li>
+<li>کد پیش‌فرض را پاک کنید، اسکریپت گیرندهٔ زیر را جای‌گذاری کنید،
+<code>CHANGE_ME</code> را با یک رمز طولانی تصادفی عوض و ذخیره کنید.</li>
+<li><b>Deploy → New deployment → Web app</b>: اجرا به‌عنوان <i>Me</i> و دسترسی
+<i>Anyone</i>؛ Deploy را بزنید و اجازهٔ دسترسی را تأیید کنید.</li>
+<li>آدرس <b>Web app</b> را کپی کنید؛ باید به <code>/exec</code> ختم شود (لینک
+<code>/dev</code> نیازمند ورود گوگل است و کار نمی‌کند).</li>
+<li>در PLC → ذخیره‌سازی → Google Sheets آدرس /exec و همان رمز را وارد کنید،
+<b>آزمایش اتصال</b> را بزنید و ذخیره کنید.</li>
+<li>جمع‌آوری را شروع کنید. اولین دسته Google Sheet را با نام فایل اکسل محلی می‌سازد؛
+داخل آن، شیتی با تاریخ تقویم انتخابی (مثلاً <code>1405-09-18</code>) سرستون‌ها و
+نمونه‌ها را می‌گیرد. لاگ رویدادها نام فایل ساخته‌شده و لینک آن را نشان می‌دهد.</li>
 </ol>
-<div class="note">اگر گوگل شیت در دسترس نباشد، سطرها در یک فایل صف محلی داخل پوشه PLC
-ذخیره و به‌طور خودکار دوباره ارسال می‌شوند. حجم صف حداکثر ۵۰ مگابایت است؛ با عبور از
-این حد، قدیمی‌ترین سطرها حذف و هشدار در لاگ رویدادها ثبت می‌شود.</div>
-<pre><code dir="ltr">function doPost(e) {
-  var data = JSON.parse(e.postData.contents);
-  var secret = "CHANGE_ME";
-  if (data.token !== secret) {
-    return ContentService.createTextOutput("forbidden");
+<div class="note">برای استفاده از یک شیت ثابت (مثلاً فایل اشتراکی)، آن را بسازید، با
+حساب تأییدکنندهٔ اسکریپت به اشتراک بگذارید، شناسهٔ آن را از URL در
+<code>SPREADSHEET_ID</code> بگذارید و نسخهٔ جدید Deploy کنید. فایل‌های خودکار در Drive
+همان حساب می‌مانند؛ برای دسترسی دیگران آن‌ها را به اشتراک بگذارید.</div>
+<div class="note">پس از ویرایش اسکریپت، از Deploy → Manage deployments → Edit →
+Version: New version نسخهٔ جدید منتشر کنید. اگر فهرست تگ‌ها بعد از پرشدن یک شیت تغییر
+کند، همان شیت سرستون‌های قبلی را نگه می‌دارد؛ شیت تاریخ بعدی با سرستون‌های جدید ساخته
+می‌شود.</div>
+<pre><code dir="ltr">var SECRET = 'CHANGE_ME';
+
+// Optional: paste the id to use one fixed spreadsheet for every local file.
+// Leave empty to create one Google Sheet per local Excel file automatically.
+var SPREADSHEET_ID = '';
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    if (!e) return reply(false, 'empty request');
+    if (!e.postData) return reply(false, 'empty request');
+    var data = JSON.parse(e.postData.contents);
+    if (String(data.token) !== SECRET) return reply(false, 'forbidden');
+    if (data.ping) return reply(true, 'ok');
+
+    lock.waitLock(30000);
+
+    var target = targetSpreadsheet_(data);
+    var ss = target.ss;
+
+    var cache = null;
+    var key = data.batch_id ? 'plc_' + data.batch_id : '';
+    try { cache = CacheService.getScriptCache(); } catch (ignore) {}
+    if (cache) {
+      if (key) {
+        if (cache.get(key)) return reply(true, 'duplicate', {url: ss.getUrl()});
+      }
+    }
+
+    var name = sheetName_(data.sheet || 'data');
+    var sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name);
+
+    var headers = data.headers || [];
+    var rows = data.rows || [];
+    if (headers.length) {
+      if (sh.getLastRow() === 0) {
+        sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+        sh.setFrozenRows(1);
+      }
+    }
+    if (rows.length) {
+      var width = headers.length;
+      if (!width) width = rows[0].length;
+      var out = [];
+      for (var r = 0; r &lt; rows.length; r++) {
+        var row = rows[r].slice(0, width);
+        while (row.length != width) row.push('');
+        out.push(row);
+      }
+      sh.getRange(sh.getLastRow() + 1, 1, out.length, width).setValues(out);
+    }
+    if (target.created) removeDefaultSheet_(ss, sh);
+
+    if (cache) {
+      if (key) cache.put(key, '1', 21600);
+    }
+    return reply(true, 'ok', {
+      created: target.created,
+      name: ss.getName(),
+      url: ss.getUrl(),
+    });
+  } catch (err) {
+    return reply(false, String(err));
+  } finally {
+    try { lock.releaseLock(); } catch (ignore2) {}
   }
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sh = ss.getSheetByName(data.sheet) || ss.insertSheet(data.sheet);
-  if (sh.getLastRow() === 0) sh.appendRow(data.headers);
-  if (data.rows.length > 0) {
-    sh.getRange(sh.getLastRow() + 1, 1, data.rows.length, data.headers.length)
-      .setValues(data.rows);
+}
+
+function targetSpreadsheet_(data) {
+  if (SPREADSHEET_ID) {
+    return {ss: SpreadsheetApp.openById(SPREADSHEET_ID), created: false};
   }
-  return ContentService.createTextOutput("ok");
+  var props = PropertiesService.getScriptProperties();
+  var file = String(data.file || data.sheet || 'PLC Logger');
+  var mapKey = 'sheet:' + file;
+  var id = props.getProperty(mapKey);
+  if (id) {
+    try {
+      return {ss: SpreadsheetApp.openById(id), created: false};
+    } catch (err) {
+      props.deleteProperty(mapKey);
+    }
+  }
+  var title = file.replace(/\\.xlsx$/i, '').substring(0, 100);
+  if (!title) title = 'PLC Logger';
+  var ss = SpreadsheetApp.create(title);
+  props.setProperty(mapKey, ss.getId());
+  return {ss: ss, created: true};
+}
+
+function sheetName_(value) {
+  var name = String(value).replace(/[\\[\\]:*?\\/\\\\]/g, '-').substring(0, 100);
+  return name || 'data';
+}
+
+function removeDefaultSheet_(ss, keep) {
+  var all = ss.getSheets();
+  for (var i = 0; i &lt; all.length; i++) {
+    var sheet = all[i];
+    if (sheet.getName() !== keep.getName()) {
+      if (sheet.getLastRow() === 0) {
+        try { ss.deleteSheet(sheet); } catch (ignore) {}
+      }
+    }
+  }
+}
+
+function doGet() {
+  return reply(true, 'PLC Logger receiver is running');
+}
+
+function reply(ok, message, extra) {
+  var body = {ok: ok, message: message};
+  if (extra) {
+    if (extra.created) body.created = true;
+    if (extra.name) body.name = extra.name;
+    if (extra.url) body.url = extra.url;
+  }
+  return ContentService
+    .createTextOutput(JSON.stringify(body))
+    .setMimeType(ContentService.MimeType.JSON);
 }</code></pre>
-<div class="note">ارسال ناموفق دو بار دیگر تلاش می‌شود؛ خطای موقت شبکه در لاگ ثبت و
-همگام‌سازی خودکار ادامه پیدا می‌کند. آدرس یا رمز را فقط وقتی PLC متوقف است تغییر دهید.</div>
+<div class="note">برنامه ریدایرکت‌های POST گوگل را دنبال می‌کند، فقط خطاهای موقت را
+دوباره تلاش می‌کند و هنگام قطعی، سطرها را تا سقف ۵۰ مگابایت روی دیسک صف می‌کند. اگر
+پیام «گوگل صفحهٔ ورود برگرداند» دیدید، دسترسی نشر روی Anyone نیست؛ تنظیم را اصلاح و
+دوباره آزمایش کنید.</div>
 
 <h2>۸. وضعیت، لاگ و خطاها</h2>
 <table>

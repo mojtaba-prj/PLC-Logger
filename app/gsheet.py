@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import queue
 import threading
 import time
+import urllib.error
 import urllib.request
+import uuid
+from http.cookiejar import CookieJar
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 from .i18n import t
 
@@ -18,6 +23,163 @@ _OUTBOX_MAX_BYTES = 50 * 1024 * 1024
 _OUTBOX_RETRY_S = 20.0
 _OUTBOX_BATCH = 500
 _MISSING = object()
+_MAX_RESPONSE = 64 * 1024
+_USER_AGENT = "PLCLogger/1.1"
+
+
+class GSheetError(RuntimeError):
+    def __init__(self, message: str, retryable: bool = True) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class _RedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follows Apps Script web-app redirects for POST requests.
+
+    A web app answers a POST with 301/302/303 to a URL whose GET returns the
+    doPost result. urllib's stock handler only redirects GET/HEAD and raises
+    HTTPError for POST, so a successful write looked like a failure and was
+    retried, duplicating rows. 307/308 keep the POST body.
+    """
+
+    max_redirections = 10
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if code in (307, 308):
+            data = req.data
+            method = req.get_method()
+            drop = ("content-length", "host")
+        elif code in (301, 302, 303):
+            data = None
+            method = "GET"
+            drop = ("content-length", "host", "content-type")
+        else:
+            return None
+        kept = {k: v for k, v in req.headers.items() if k.lower() not in drop}
+        return urllib.request.Request(
+            newurl,
+            data=data,
+            headers=kept,
+            method=method,
+            origin_req_host=req.origin_req_host,
+            unverifiable=True,
+        )
+
+
+_OPENER = urllib.request.build_opener(
+    _RedirectHandler(), urllib.request.HTTPCookieProcessor(CookieJar())
+)
+
+
+def check_web_app_url(url: str) -> None:
+    """Raises GSheetError if *url* cannot be a deployed Apps Script web app."""
+    parts = urlsplit(url.strip())
+    if parts.scheme != "https" or not parts.netloc:
+        raise GSheetError(t("gsheet.err_url"), retryable=False)
+    if parts.path.rstrip("/").endswith("/dev"):
+        raise GSheetError(t("gsheet.err_dev"), retryable=False)
+
+
+def _response_text(raw: bytes) -> str:
+    text = raw.decode("utf-8", "replace").strip()
+    if text.startswith(")]}'"):
+        _, _, rest = text.partition("\n")
+        text = rest.strip()
+    return text
+
+
+def _raise_response_error(text: str) -> None:
+    raise GSheetError(
+        t("gsheet.err_body", body=text[:200] or "-"),
+        retryable=False,
+    )
+
+
+def _sheet_created(text: str) -> tuple[str, str]:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return "", ""
+    if not isinstance(data, dict) or not data.get("created"):
+        return "", ""
+    return str(data.get("name") or ""), str(data.get("url") or "")
+
+
+def post_json(url: str, payload: dict, timeout: float = 15.0) -> str:
+    """POSTs *payload* and returns the web app response text.
+
+    Raises GSheetError with a user-facing message on failure; ``retryable``
+    tells the queue whether another attempt can help.
+    """
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+            "User-Agent": _USER_AGENT,
+        },
+        method="POST",
+    )
+    try:
+        with _OPENER.open(request, timeout=timeout) as response:
+            final_url = response.geturl()
+            raw = response.read(_MAX_RESPONSE)
+    except urllib.error.HTTPError as exc:
+        location = (exc.headers.get("Location", "") if exc.headers else "") or ""
+        if "accounts.google.com" in location:
+            raise GSheetError(t("gsheet.err_login"), retryable=False) from exc
+        raise GSheetError(
+            t("gsheet.err_http", code=exc.code),
+            retryable=exc.code == 429 or exc.code >= 500,
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise GSheetError(str(exc.reason), retryable=True) from exc
+    except (http.client.HTTPException, TimeoutError, OSError) as exc:
+        raise GSheetError(str(exc), retryable=True) from exc
+
+    if "accounts.google.com" in urlsplit(final_url).netloc:
+        raise GSheetError(t("gsheet.err_login"), retryable=False)
+
+    text = _response_text(raw)
+    lowered = text.lower()
+    if "servicelogin" in lowered:
+        raise GSheetError(t("gsheet.err_login"), retryable=False)
+    if "<html" in lowered or "<!doctype" in lowered:
+        _raise_response_error(text)
+
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        if parsed.get("ok") is True:
+            return text
+        if parsed.get("ok") is False:
+            message = str(parsed.get("message") or parsed.get("error") or "")
+            if "forbidden" in message.lower():
+                raise GSheetError(t("gsheet.err_forbidden"), retryable=False)
+            raise GSheetError(
+                message or t("gsheet.err_body", body=text[:200]), retryable=False
+            )
+    if lowered in ("ok", '"ok"'):
+        return text
+    if "forbidden" in lowered:
+        raise GSheetError(t("gsheet.err_forbidden"), retryable=False)
+    _raise_response_error(text)
+
+
+def probe(url: str, token: str = "", timeout: float = 15.0) -> tuple[bool, str]:
+    """Checks the deployment URL and secret without writing any data."""
+    try:
+        check_web_app_url(url)
+        post_json(url, {"token": token, "ping": True}, timeout)
+        return True, ""
+    except GSheetError as exc:
+        return False, str(exc)
+    except Exception as exc:  # noqa: BLE001 - surfaced to the dialog
+        return False, str(exc)
 
 
 class GoogleSheetSync:
@@ -127,26 +289,25 @@ class GoogleSheetSync:
         return ok
 
     def _post(self, payload: dict) -> bool:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        payload = dict(payload)
+        payload["batch_id"] = uuid.uuid4().hex
         error: Exception | None = None
+        created_name = ""
+        created_url = ""
         for attempt in range(_RETRIES):
-            request = urllib.request.Request(
-                self.url,
-                data=data,
-                headers={"Content-Type": "application/json; charset=utf-8"},
-                method="POST",
-            )
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as resp:
-                    body = resp.read(200).decode("utf-8", "replace").strip()
-                if "forbidden" in body.lower():
-                    raise RuntimeError(body or "forbidden")
+                body = post_json(self.url, payload, self.timeout)
+                created_name, created_url = _sheet_created(body)
                 error = None
                 break
+            except GSheetError as exc:
+                error = exc
+                if not exc.retryable:
+                    break
             except Exception as exc:  # noqa: BLE001 - background sync thread
                 error = exc
-                if attempt + 1 < _RETRIES:
-                    time.sleep(2.0)
+            if attempt + 1 < _RETRIES:
+                time.sleep(2.0)
         if error is not None:
             with self._lock:
                 previous = self._post_failed
@@ -154,6 +315,14 @@ class GoogleSheetSync:
             if previous == 0:
                 self._log(t("gsheet.failed", exc=error))
             return False
+        if created_url:
+            self._log(
+                t(
+                    "gsheet.created",
+                    name=created_name or "Google Sheets",
+                    url=created_url,
+                )
+            )
         with self._lock:
             recovered = self._post_failed > 0
             self._post_failed = 0

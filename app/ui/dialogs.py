@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QThread, QTime, Signal
 from PySide6.QtWidgets import (
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import winservice
+from ..gsheet import probe as gsheet_probe
 from ..i18n import t
 from ..models import (
     CONN_MODBUS,
@@ -212,6 +214,19 @@ class _TestThread(QThread):
         self.done.emit(ok, msg)
 
 
+class _GsTestThread(QThread):
+    done = Signal(bool, str)
+
+    def __init__(self, url: str, token: str, parent=None) -> None:
+        super().__init__(parent)
+        self.url = url
+        self.token = token
+
+    def run(self) -> None:
+        ok, msg = gsheet_probe(self.url, self.token)
+        self.done.emit(ok, msg)
+
+
 class PlcDialog(QDialog):
     def __init__(
         self,
@@ -226,6 +241,8 @@ class PlcDialog(QDialog):
         self._result: PlcConfig | None = None
         self._test_thread: _TestThread | None = None
         self._test_abort = False
+        self._gs_thread: _GsTestThread | None = None
+        self._gs_abort = False
         self.tags: list[Tag] = (
             [Tag.from_dict(tg.to_dict()) for tg in plc.tags] if plc else []
         )
@@ -641,7 +658,12 @@ class PlcDialog(QDialog):
         self.gsheet_url_edit.setPlaceholderText(t("gsheet.url_ph"))
         self.gsheet_token_edit = QLineEdit()
         self.gsheet_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow(t("gsheet.url"), self.gsheet_url_edit)
+        self.gsheet_test_btn = QPushButton(t("gsheet.test"))
+        self.gsheet_test_btn.clicked.connect(self._test_gsheet)
+        url_row = QHBoxLayout()
+        url_row.addWidget(self.gsheet_url_edit, 1)
+        url_row.addWidget(self.gsheet_test_btn)
+        form.addRow(t("gsheet.url"), url_row)
         form.addRow(t("gsheet.token"), self.gsheet_token_edit)
         layout.addLayout(form)
         layout.addWidget(_hint_label(t("gsheet.hint")))
@@ -865,17 +887,71 @@ class PlcDialog(QDialog):
         except RuntimeError:
             pass
 
+    def _test_gsheet(self) -> None:
+        if self._gs_thread is not None and self._gs_thread.isRunning():
+            return
+        url = self.gsheet_url_edit.text().strip()
+        if not url:
+            QMessageBox.warning(self, t("err.title"), t("gsheet.test_no_url"))
+            return
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.netloc:
+            QMessageBox.warning(self, t("err.title"), t("err.gsheet_url"))
+            return
+        if parts.path.rstrip("/").endswith("/dev"):
+            QMessageBox.warning(self, t("err.title"), t("gsheet.err_dev"))
+            return
+        self._gs_abort = False
+        self.gsheet_test_btn.setEnabled(False)
+        self.gsheet_test_btn.setText(t("gsheet.testing"))
+        thread = _GsTestThread(url, self.gsheet_token_edit.text())
+        thread.done.connect(self._on_gs_test_done)
+        thread.finished.connect(lambda th=thread: self._on_gs_test_finished(th))
+        self._gs_thread = thread
+        thread.start()
+
+    def _on_gs_test_done(self, ok: bool, msg: str) -> None:
+        if self._gs_abort:
+            return
+        self.gsheet_test_btn.setEnabled(True)
+        self.gsheet_test_btn.setText(t("gsheet.test"))
+        if ok:
+            QMessageBox.information(self, t("gsheet.group"), t("gsheet.test_ok"))
+        else:
+            QMessageBox.warning(
+                self, t("gsheet.group"), t("gsheet.test_fail", exc=msg)
+            )
+
+    def _on_gs_test_finished(self, thread: _GsTestThread) -> None:
+        if self._gs_thread is thread:
+            self._gs_thread = None
+        thread.deleteLater()
+
+    def _wait_gs_thread(self) -> None:
+        thread = self._gs_thread
+        if thread is None:
+            return
+        self._gs_abort = True
+        try:
+            if thread.isRunning():
+                thread.wait(20000)
+        except RuntimeError:
+            pass
+
     def reject(self) -> None:
         self._wait_test_thread()
+        self._wait_gs_thread()
         super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._wait_test_thread()
+        self._wait_gs_thread()
         super().closeEvent(event)
 
     # ------------------------------------------------------------------ accept
     def accept(self) -> None:
         self._wait_test_thread()
+        self._wait_gs_thread()
         name = self.name_edit.text().strip()
         if not name:
             QMessageBox.warning(self, t("err.title"), t("err.name"))
@@ -924,10 +1000,15 @@ class PlcDialog(QDialog):
                         t("err.trigger_addr", name=trigger.name, exc=exc),
                     )
                     return
-        gsheet_url = self.gsheet_url_edit.text().strip().lower()
-        if gsheet_url and not gsheet_url.startswith(("http://", "https://")):
-            QMessageBox.warning(self, t("err.title"), t("err.gsheet_url"))
-            return
+        gsheet_url = self.gsheet_url_edit.text().strip()
+        if gsheet_url:
+            parts = urlsplit(gsheet_url)
+            if parts.scheme != "https" or not parts.netloc:
+                QMessageBox.warning(self, t("err.title"), t("err.gsheet_url"))
+                return
+            if parts.path.rstrip("/").endswith("/dev"):
+                QMessageBox.warning(self, t("err.title"), t("gsheet.err_dev"))
+                return
         self._result = self._collect()
         super().accept()
 

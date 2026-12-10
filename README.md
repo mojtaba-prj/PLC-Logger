@@ -54,7 +54,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - **Industrial timestamps & quality** — local time in the selected calendar, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration.
 - **Selectable calendar** — Jalali (Shamsi), Gregorian (Miladi) or Hijri (Qamari) from Settings → Calendar; applies to Excel dates, sheet and file names, history filters and reports. UTC columns never change.
 - **Excel storage** — monthly / daily / single-file modes, sheet rotation by row count, file rotation by size, custom file-name patterns, atomic saves, safe handling of files opened in Excel.
-- **Google Sheets live mirroring** — posts rows to a Google Apps Script web app; a persistent JSONL outbox (50 MB cap) queues everything while offline and flushes automatically on reconnect or next startup.
+- **Google Sheets live mirroring** — the Apps Script receiver auto-creates a Google Sheet named after each local Excel file and appends rows to it; a persistent JSONL outbox (50 MB cap) queues everything while offline and flushes automatically on reconnect or next startup.
 - **Communication history** — SQLite event log (info / warning / error) with filtering, per-PLC filters, and Excel report export.
 - **Persistent counters** — "samples today" (resets at midnight) and per-PLC error counts survive restarts.
 - **Bilingual Fluent-style UI** — English and Persian (RTL), light and dark themes, system tray, disconnect notifications.
@@ -132,11 +132,27 @@ Priority: triggers override the deadband (a trigger edge always writes), and `Re
 
 ## Google Sheets mirroring
 
-Set a **Google Apps Script Web App URL** and a shared **token** per PLC. Every written row is posted in batches as JSON. File and sheet names follow the selected calendar (the example shows Jalali):
+Each PLC can mirror every written row into Google Sheets automatically. The app posts batches to a Google Apps Script web app, so no Google password, OAuth client or API key is stored in the app. The receiver creates a Google Sheet named after the local Excel file (for example `Line1_1405-09`) in the Drive of the account that authorized the script, remembers its id, and keeps appending to it. Apps Script answers a POST with a redirect; the app follows it correctly and retries only temporary network failures.
+
+### Setup (one time)
+
+1. Open **script.google.com** and create a **new project**. No spreadsheet is needed; the receiver creates one per local Excel file.
+2. Delete the default code and paste [integrations/google_sheets.gs](integrations/google_sheets.gs). Replace `CHANGE_ME` with a long random secret and save.
+3. **Deploy → New deployment → Web app**: Execute as **Me**, Who has access **Anyone**. Click Deploy and authorize.
+4. Copy the **Web app URL**. It must end with `/exec`; the `/dev` link requires a Google sign-in and cannot be used.
+5. In the app: PLC → **Storage → Google Sheets**, paste the `/exec` URL and the same secret, click **Test connection**, then save. The test sends a ping only and reports the exact problem (sign-in page, wrong token, HTTP error).
+6. Start collection. The first batch creates a Google Sheet named after the local Excel file; inside it, a tab named with the selected-calendar date (for example `1405-09-18`) receives the header row and later samples append to it. The event log reports the created file and its link.
+
+To write into one fixed spreadsheet instead (for example a shared file), create it, share it with the authorizing account, paste its id from the URL into `SPREADSHEET_ID` and deploy a new version. Automatically created files stay in that account's Drive; share them if others need access.
+
+After editing the script, publish it again with **Deploy → Manage deployments → Edit → Version: New version**. If the tag list changes after a tab already has data, that tab keeps its old header row; the next date tab starts with the current headers.
+
+Each batch is JSON:
 
 ```json
 {
   "token": "my-secret",
+  "batch_id": "5f0c...",
   "file": "Line1_1405-09.xlsx",
   "sheet": "1405-09-18",
   "headers": ["Date", "Time", "Temp (°C)", "UTC (ISO)", "Seq", "Quality", "Note"],
@@ -144,35 +160,11 @@ Set a **Google Apps Script Web App URL** and a shared **token** per PLC. Every w
 }
 ```
 
-Minimal Apps Script receiver (deploy as Web App, execute as yourself, access "Anyone"):
-
-```javascript
-const TOKEN = 'CHANGE_ME';
-const SPREADSHEET_ID = 'YOUR_SPREADSHEET_ID';
-
-function doPost(e) {
-  const body = JSON.parse(e.postData.contents);
-  if (body.token !== TOKEN) return ContentService.createTextOutput('forbidden');
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const name = String(body.sheet || 'data').substring(0, 31);
-  let sh = ss.getSheetByName(name);
-  if (!sh) {
-    sh = ss.insertSheet(name);
-    sh.appendRow(body.headers || []);
-    sh.setFrozenRows(1);
-  }
-  const rows = body.rows || [];
-  if (rows.length) {
-    sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
-  }
-  return ContentService.createTextOutput('ok');
-}
-```
-
 Reliability:
 
 - Rows that fail to upload are appended to `gsheet_outbox.jsonl` inside the PLC folder.
 - The outbox is retried every 20 s and at application startup; it is flushed automatically when Google is reachable again.
+- The receiver locks concurrent writes and ignores duplicate retries via `batch_id`, so a lost response does not duplicate rows.
 - Cap: 50 MB. When exceeded, the oldest half is dropped and a warning is logged.
 - A disk-full or write error is logged once (`storage.disk_full`) instead of silently dropping data.
 - The outbox contains only mirrored data rows — never the URL token or credentials.
@@ -264,6 +256,7 @@ app/
   i18n.py                English / Persian strings
   ui/                    Main window, dialogs, guide, themes
 packaging/               PyInstaller spec, Inno Setup installer script, icon, version info
+integrations/            Apps Script receiver for Google Sheets mirroring
 docs/screenshots/        UI screenshots used in this README
 ```
 
@@ -276,7 +269,9 @@ docs/screenshots/        UI screenshots used in this README
 | S7-300 cannot be reached | Check rack/slot (typ. 0/2), port 102 and PG/OP access |
 | Modbus: illegal data address | Verify area and offset; some devices use 0-based offsets |
 | Rows not written, Excel file open | Close the workbook; pending rows are written automatically afterwards |
-| Google Sheets returns `forbidden` | Token mismatch between app and Apps Script; redeploy the web app |
+| Google Sheets test says token rejected | The token in the app must equal `SECRET` in the script; save the script, then deploy a new version |
+| Google Sheets test shows a sign-in page | Deployment access is not **Anyone**; edit the deployment (Deploy → Manage deployments → Edit) |
+| Google Sheets `/dev` URL rejected | Copy the `/exec` URL instead; `/dev` always requires a Google sign-in |
 | Interval below 1 s unstable | Network/Python scheduling limits — raise the interval or use a faster PLC cycle |
 | Persian text shows as squares in screenshots | Rendering-only issue in offscreen captures; the real UI uses system fonts |
 
@@ -316,7 +311,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **زمان استاندارد و کیفیت داده:** زمان محلی در تقویم انتخابی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی.
 - **تقویم انتخابی:** هجری شمسی، میلادی یا هجری قمری از مسیر تنظیمات ← تقویم؛ روی تاریخ در اکسل، نام فایل و شیت، فیلتر تاریخچه و گزارش‌ها اعمال می‌شود و ستون UTC تغییری نمی‌کند.
 - **ذخیره در اکسل:** حالت ماهانه/روزانه/تک‌فایل، چرخش شیت بر اساس تعداد ردیف، چرخش فایل بر اساس حجم، الگوی نام دلخواه، ذخیرهٔ اتمیک و رفتار امن وقتی فایل در Excel باز است.
-- **آینهٔ Google Sheets:** ارسال ردیف‌ها به Web App گوگل؛ صف پایدار JSONL (سقف ۵۰ مگابایت) هنگام قطعی اینترنت و تخلیهٔ خودکار پس از اتصال یا در شروع بعدی.
+- **آینهٔ Google Sheets:** گیرندهٔ Apps Script برای هر فایل اکسل محلی یک Google Sheet هم‌نام می‌سازد و ردیف‌ها را به آن اضافه می‌کند؛ صف پایدار JSONL (سقف ۵۰ مگابایت) هنگام قطعی اینترنت و تخلیهٔ خودکار پس از اتصال یا در شروع بعدی.
 - **تاریخچهٔ ارتباطات:** پایگاه SQLite با فیلتر PLC/سطح/بازهٔ زمانی و خروجی گزارش اکسل.
 - **شمارنده‌های ماندگار:** «نمونه‌های امروز» (ریست روزانه) و تعداد خطای هر PLC پس از بستن برنامه حفظ می‌شوند.
 - **رابط دوزبانه:** انگلیسی/فارسی راست‌به‌چپ، تم روشن و تاریک، سینی سیستم و اعلان قطعی.
@@ -380,11 +375,27 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 
 ## آینهٔ Google Sheets
 
-آدرس Web App متصل به Google Apps Script و یک توکن مشترک برای هر PLC تنظیم می‌شود. ردیف‌ها به‌صورت JSON دسته‌ای ارسال می‌شوند؛ نام فایل و شیت از تقویم انتخابی می‌آید (نمونه با تقویم شمسی):
+هر PLC می‌تواند همهٔ ردیف‌های نوشته‌شده را به‌صورت خودکار در Google Sheets ثبت کند. برنامه دسته‌ها را به Web App ساخته‌شده با Google Apps Script می‌فرستد؛ بنابراین هیچ رمز گوگل، OAuth یا کلید API در برنامه ذخیره نمی‌شود. گیرنده یک Google Sheet هم‌نام فایل اکسل محلی (مثلاً `Line1_1405-09`) در Drive حسابی که اسکریپت را تأیید کرده می‌سازد، شناسهٔ آن را نگه می‌دارد و دسته‌های بعدی را به همان فایل اضافه می‌کند. Apps Script به POST با یک ریدایرکت پاسخ می‌دهد؛ برنامه آن را درست دنبال می‌کند و فقط خطاهای موقت شبکه را دوباره تلاش می‌کند.
+
+### راه‌اندازی (یک بار)
+
+1. **script.google.com** را باز کنید و یک **پروژهٔ جدید** بسازید. به فایل شیت از قبل ساخته‌شده نیازی نیست؛ گیرنده برای هر فایل اکسل محلی یکی می‌سازد.
+2. کد پیش‌فرض را پاک کنید و محتوای [integrations/google_sheets.gs](integrations/google_sheets.gs) را جای‌گذاری کنید. مقدار `CHANGE_ME` را با یک رمز طولانی تصادفی عوض و ذخیره کنید.
+3. **Deploy → New deployment → Web app**: گزینهٔ Execute as روی **Me** و Who has access روی **Anyone** باشد. Deploy را بزنید و اجازهٔ دسترسی را تأیید کنید.
+4. آدرس **Web app** را کپی کنید؛ باید به `/exec` ختم شود. لینک `/dev` نیازمند ورود با حساب گوگل است و کار نمی‌کند.
+5. در برنامه: PLC → **Storage → Google Sheets**، آدرس `/exec` و همان رمز را وارد کنید، **Test connection** را بزنید و ذخیره کنید. این آزمایش فقط یک ping می‌فرستد و مشکل دقیق را نشان می‌دهد (صفحهٔ ورود، توکن اشتباه، خطای HTTP).
+6. جمع‌آوری را شروع کنید. اولین دسته یک Google Sheet با نام فایل اکسل محلی می‌سازد؛ داخل آن شیتی با تاریخ تقویم انتخابی (مثلاً `1405-09-18`) سرستون‌ها را می‌گیرد و نمونه‌های بعدی به آن اضافه می‌شوند. لاگ رویدادها فایل ساخته‌شده و لینک آن را نشان می‌دهد.
+
+برای استفاده از یک شیت ثابت (مثلاً فایل اشتراکی)، آن را بسازید، با حساب تأییدکنندهٔ اسکریپت به اشتراک بگذارید، شناسهٔ آن را از URL در `SPREADSHEET_ID` بگذارید و نسخهٔ جدید Deploy کنید. فایل‌های خودکار در Drive همان حساب می‌مانند؛ برای دسترسی دیگران آن‌ها را به اشتراک بگذارید.
+
+پس از هر ویرایش اسکریپت، از **Deploy → Manage deployments → Edit → Version: New version** نسخهٔ جدید منتشر کنید. اگر فهرست تگ‌ها بعد از پرشدن یک شیت تغییر کند، همان شیت سرستون‌های قبلی را نگه می‌دارد؛ شیت تاریخ بعدی با سرستون‌های جدید ساخته می‌شود.
+
+قالب هر دسته JSON است:
 
 ```json
 {
   "token": "my-secret",
+  "batch_id": "5f0c...",
   "file": "Line1_1405-09.xlsx",
   "sheet": "1405-09-18",
   "headers": ["Date", "Time", "Temp (°C)", "UTC (ISO)", "Seq", "Quality", "Note"],
@@ -392,10 +403,11 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 }
 ```
 
-نمونهٔ اسکریپت گیرنده (Deploy as Web App، اجرا با حساب خودت، دسترسی Anyone) در بخش انگلیسی بالا آمده است.
+پایداری:
 
 - ردیف‌های ارسال‌نشده در `gsheet_outbox.jsonl` داخل پوشهٔ همان PLC ذخیره می‌شوند.
 - تلاش مجدد هر ۲۰ ثانیه و در شروع برنامه؛ پس از برقراری دسترسی به گوگل، صف خودکار تخلیه می‌شود.
+- گیرنده نوشتن‌های هم‌زمان را قفل می‌کند و تلاش‌های تکراری را با `batch_id` نادیده می‌گیرد تا پاسخ گم‌شده باعث تکرار سطر نشود.
 - سقف ۵۰ مگابایت؛ در صورت عبور، قدیمی‌ترین نصف حذف و هشدار ثبت می‌شود.
 - خطای پر بودن دیسک یک بار در لاگ ثبت می‌شود (`storage.disk_full`).
 - صف فقط شامل ردیف‌های داده است و توکن یا رمز در آن ذخیره نمی‌شود.
@@ -461,7 +473,9 @@ python main.py
 | S7-300 متصل نمی‌شود | Rack/Slot (معمولاً 0/2)، پورت 102 و دسترسی PG/OP را بررسی کنید |
 | Modbus: illegal data address | ناحیه و آفست را بررسی کنید؛ بعضی دستگاه‌ها آفست صفرمبنا دارند |
 | ردیف نوشته نمی‌شود، فایل اکسل باز است | فایل را ببندید؛ ردیف‌های در صف خودکار نوشته می‌شوند |
-| Google Sheets خطای forbidden | توکن برنامه و اسکریپت یکسان نیست؛ Web App را دوباره Deploy کنید |
+| Google Sheets توکن را رد می‌کند | توکن برنامه باید با `SECRET` در اسکریپت یکسان باشد؛ ذخیره و نسخهٔ جدید Deploy کنید |
+| Google Sheets صفحهٔ ورود نشان می‌دهد | دسترسی نشر روی **Anyone** نیست؛ از Deploy → Manage deployments → Edit اصلاح کنید |
+| آدرس `/dev` رد می‌شود | آدرس `/exec` را کپی کنید؛ لینک `/dev` همیشه ورود گوگل می‌خواهد |
 | فاصلهٔ کمتر از ۱ ثانیه ناپایدار است | محدودیت زمان‌بندی شبکه/پایتون؛ فاصله را بیشتر کنید |
 
 ## مجوز

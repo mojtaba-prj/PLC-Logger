@@ -373,12 +373,49 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "https://script.google.com/macros/s/.../exec",
     ),
     "gsheet.hint": (
-        "Mirror every saved row into Google Sheets. Create the web app from the setup "
-        "guide in Help, then paste its URL here. Leave empty to disable. Rows are queued "
-        "on disk if Google is unreachable and retried automatically.",
-        "هر سطر ذخیره‌شده را در گوگل شیت هم ثبت می‌کند. ابتدا Web App را طبق راهنمای "
-        "برنامه بسازید و آدرس آن را اینجا وارد کنید. خالی = غیرفعال. اگر گوگل در دسترس "
-        "نباشد، سطرها روی دیسک صف می‌شوند و خودکار دوباره ارسال می‌گردند.",
+        "Mirror every saved row into Google Sheets. Deploy the web app exactly as "
+        "described in Help (access: Anyone) and paste its /exec URL and the same "
+        "secret here, then press Test connection. Leave empty to disable. Rows are "
+        "queued on disk if Google is unreachable and retried automatically.",
+        "هر سطر ذخیره‌شده را در گوگل شیت هم ثبت می‌کند. Web App را دقیقاً طبق راهنمای "
+        "برنامه بسازید (دسترسی: Anyone) و آدرس /exec و همان رمز را اینجا وارد کنید، سپس "
+        "«آزمایش اتصال» را بزنید. خالی = غیرفعال. اگر گوگل در دسترس نباشد، سطرها روی "
+        "دیسک صف می‌شوند و خودکار دوباره ارسال می‌گردند.",
+    ),
+    "gsheet.test": ("Test connection", "آزمایش اتصال"),
+    "gsheet.testing": ("Testing…", "در حال آزمایش…"),
+    "gsheet.test_ok": (
+        "Connection OK — the web app accepted the token and reached the spreadsheet.",
+        "اتصال برقرار است — Web App توکن را پذیرفت و به فایل شیت دسترسی داشت.",
+    ),
+    "gsheet.test_fail": ("Connection failed: {exc}", "اتصال ناموفق بود: {exc}"),
+    "gsheet.test_no_url": (
+        "Enter the web app /exec URL first.",
+        "ابتدا آدرس /exec مربوط به Web App را وارد کنید.",
+    ),
+    "gsheet.err_url": (
+        "Use the https /exec URL from Deploy → Manage deployments.",
+        "از آدرس https و /exec بخش Deploy → Manage deployments استفاده کنید.",
+    ),
+    "gsheet.err_dev": (
+        "This is a /dev test link that requires a Google sign-in. Copy the /exec URL instead.",
+        "این لینک آزمایشی /dev است و ورود با حساب گوگل می‌خواهد. به‌جای آن آدرس /exec را کپی کنید.",
+    ),
+    "gsheet.err_login": (
+        "Google returned a sign-in page. Deploy the web app with access set to “Anyone”.",
+        "گوگل صفحهٔ ورود برگرداند. Web App را با دسترسی «Anyone» منتشر کنید.",
+    ),
+    "gsheet.err_http": (
+        "The web app returned HTTP {code}.",
+        "Web App پاسخ HTTP {code} داد.",
+    ),
+    "gsheet.err_forbidden": (
+        "The web app rejected the token. The token in the app must equal SECRET in the script.",
+        "Web App توکن را رد کرد. توکن برنامه باید با مقدار SECRET در اسکریپت یکسان باشد.",
+    ),
+    "gsheet.err_body": (
+        "Unexpected web app response: {body}",
+        "پاسخ نامنتظرهٔ Web App: {body}",
     ),
     "gsheet.failed": (
         "Google Sheets sync failed: {exc}",
@@ -387,6 +424,10 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "gsheet.recovered": (
         "Google Sheets sync recovered",
         "همگام‌سازی با گوگل شیت دوباره برقرار شد",
+    ),
+    "gsheet.created": (
+        "Created Google Sheet “{name}”: {url}",
+        "فایل گوگل شیت «{name}» ساخته شد: {url}",
     ),
     "gsheet.outbox_saved": (
         "Google Sheets is unreachable; {n} row(s) queued on disk and will be retried",
@@ -435,8 +476,8 @@ _STRINGS: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------------ errors
     "err.title": ("Error", "خطا"),
     "err.gsheet_url": (
-        "Google Sheets URL must start with http:// or https://",
-        "آدرس گوگل شیت باید با http:// یا https:// شروع شود",
+        "Google Sheets URL must be the https /exec address of the deployed web app.",
+        "آدرس گوگل شیت باید نشانی https و /exec مربوط به Web App منتشرشده باشد.",
     ),
     "err.name": ("PLC name is required.", "نام PLC را وارد کنید."),
     "err.name_dup": (
