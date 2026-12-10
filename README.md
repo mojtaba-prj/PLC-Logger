@@ -93,7 +93,7 @@ Configured per tag, in engineering units:
 | Value | Behaviour |
 |---|---|
 | `0` | Write every sample (default, backwards compatible) |
-| `> 0` | Write only when `|value − last written value| ≥ deadband` |
+| `> 0` | Write only when the change vs. the last written value is ≥ deadband |
 | `1` on a `Bool` tag | Write only when the bit changes state |
 
 A row is written if **any** tag passes. If nothing passes, the sample is skipped (no row). Small changes accumulate because comparison is against the last **written** value, not the previous poll.
@@ -325,7 +325,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 | مقدار | رفتار |
 |---|---|
 | `0` | هر نمونه نوشته می‌شود (پیش‌فرض) |
-| `> 0` | فقط وقتی `|مقدار − آخرین مقدار نوشته‌شده| ≥ Deadband` |
+| `> 0` | فقط وقتی تغییر نسبت به آخرین مقدار نوشته‌شده ≥ Deadband باشد |
 | `1` روی تگ Bool | فقط با تغییر وضعیت بیت |
 
 اگر حداقل یک تگ شرط را رد کند، ردیف نوشته می‌شود؛ در غیر این صورت نمونه حذف می‌شود. چون مقایسه با آخرین مقدار **نوشته‌شده** است، تغییرهای کوچک تجمیع می‌شوند.
