@@ -1,0 +1,612 @@
+from __future__ import annotations
+
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QPushButton,
+    QTextBrowser,
+    QVBoxLayout,
+)
+
+from ..i18n import get_language, t
+from .theme import is_dark
+
+_LIGHT_CSS = """
+<style>
+body { font-size: 13px; line-height: 1.55; color: #1B1B1B; background: transparent; }
+h1 { font-size: 21px; margin-bottom: 2px; }
+h2 { font-size: 15px; border-bottom: 1px solid #E5E5E5; padding-bottom: 4px;
+     margin-top: 22px; margin-bottom: 8px; }
+code { background: #F3F3F3; padding: 1px 5px; border-radius: 4px;
+       font-family: Consolas, monospace; font-size: 12px; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+th, td { border: 1px solid #E0E0E0; padding: 5px 8px; vertical-align: top; }
+th { background: #F5F5F5; }
+.note { background: #EFF6FC; border-left: 4px solid #0067C0; padding: 8px 12px;
+        border-radius: 4px; margin: 8px 0; }
+.warn { background: #FFF4CE; border-left: 4px solid #9D5D00; padding: 8px 12px;
+        border-radius: 4px; margin: 8px 0; }
+li { margin-bottom: 3px; }
+</style>
+"""
+
+_DARK_CSS = """
+<style>
+body { font-size: 13px; line-height: 1.55; color: #E8E8E8; background: transparent; }
+h1 { font-size: 21px; margin-bottom: 2px; color: #FFFFFF; }
+h2 { font-size: 15px; border-bottom: 1px solid #3A3A3A; padding-bottom: 4px;
+     margin-top: 22px; margin-bottom: 8px; color: #FFFFFF; }
+h3 { color: #F0F0F0; }
+code { background: #2D2D2D; color: #E8E8E8; padding: 1px 5px; border-radius: 4px;
+       font-family: Consolas, monospace; font-size: 12px; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+th, td { border: 1px solid #3A3A3A; padding: 5px 8px; vertical-align: top; }
+th { background: #2B2B2B; color: #F0F0F0; }
+.note { background: #102A3A; border-left: 4px solid #4CC2FF; padding: 8px 12px;
+        border-radius: 4px; margin: 8px 0; color: #E8E8E8; }
+.warn { background: #3A2E10; border-left: 4px solid #FCE100; padding: 8px 12px;
+        border-radius: 4px; margin: 8px 0; color: #F5F5F5; }
+a { color: #4CC2FF; }
+li { margin-bottom: 3px; }
+</style>
+"""
+
+
+def _css() -> str:
+    return _DARK_CSS if is_dark() else _LIGHT_CSS
+
+_GUIDE_EN = """
+<h1>PLC Logger — User guide</h1>
+<p>This application reads data from Siemens S7-1200 / S7-300 PLCs and other devices on a
+schedule and stores every sample in Excel with Jalali (Persian) date and time. Three
+protocols are supported: OPC UA (native server on the PLC), direct S7 (Snap7) and
+Modbus TCP.</p>
+
+<h2>1. Quick start</h2>
+<ol>
+<li>On the first run, a <b>Sample PLC (Simulator)</b> is created automatically. It
+writes real Excel files without any hardware, so you can try everything safely.</li>
+<li>Select the PLC row and click <b>Edit</b> to open its settings, or click
+<b>Add PLC</b> to create a new one.</li>
+<li>In the tags page, add at least one data address (tag). Check the address format below.</li>
+<li>Click <b>Start</b> (or <b>Start all</b>). The status column turns green and the
+last sample time appears within a few seconds.</li>
+<li>Click <b>Open folder</b> to see the generated Excel file in Explorer.</li>
+<li>Right-click a PLC row for a quick menu (start/stop, read now, edit, tags, folder,
+delete). <b>Delete</b> removes only the PLC definition; Excel files and history stay on
+disk.</li>
+</ol>
+<div class="note">Tip: <b>Test connection</b> in the PLC window connects once and reads
+the first tag, so you can verify wiring and addresses before starting collection.</div>
+
+<h2>2. Adding a PLC — OPC UA</h2>
+<ul>
+<li><b>Endpoint URL</b>: e.g. <code>opc.tcp://192.168.0.10:4840</code>.</li>
+<li><b>Security</b>: <code>None</code> for a simple test network, or
+<code>Basic256Sha256</code> with Sign &amp; Encrypt for production.</li>
+<li>For Basic256Sha256 the client certificate is generated automatically in
+<code>%APPDATA%\\PLCLogger\\certs</code>. Export/import it into the PLC's trusted
+certificates list (TIA Portal: OPC UA server → Security → Trusted client certificates).</li>
+<li>Optionally enter a username and password if the server requires authentication.</li>
+</ul>
+<p>In TIA Portal enable the OPC UA server (CPU properties → OPC UA → Server) and make
+sure the interface is activated on the correct network.</p>
+
+<h2>3. Adding a PLC — direct S7</h2>
+<ul>
+<li>Enter the PLC IP address. Port is usually <code>102</code>.</li>
+<li>Defaults: S7-1200 → Rack <code>0</code>, Slot <code>1</code>;
+S7-300 → Rack <code>0</code>, Slot <code>2</code>.</li>
+<li>S7-300 has no native OPC UA server, so use direct S7 for it.</li>
+</ul>
+<div class="warn">In TIA Portal the CPU must allow PUT/GET communication
+(CPU properties → Protection &amp; Security → Connection mechanisms → permit PUT/GET).
+For S7-1200 also disable "Optimized block access" in the DB properties, otherwise
+direct reads fail.</div>
+
+<h3>Modbus TCP</h3>
+<ul>
+<li>Enter the Modbus server <b>IP</b> and <b>port</b> (default <code>502</code>).</li>
+<li><b>Unit / Slave ID</b> is usually <code>1</code> for a PLC/ gateway; use the RTU
+slave number when a Modbus TCP-to-RTU gateway is in front of the device.</li>
+<li><b>32-bit byte order</b> decides how two holding registers form Int32/UInt32/Float:
+<code>ABCD</code> (big-endian, default), <code>BADC</code>, <code>CDAB</code> or
+<code>DCBA</code>. If a Float32 looks wrong, try another order.</li>
+<li>Tag addresses: <code>HR:0</code> (holding register), <code>IR:10</code> (input
+register), <code>C:5</code> (coil) and <code>DI:3</code> (discrete input). Classic
+references <code>40001</code> / <code>30001</code> / <code>10001</code> /
+<code>00001</code> are also accepted.</li>
+<li>For a single bit inside a register use a bit suffix with data type Bool, e.g.
+<code>HR:10.3</code>.</li>
+<li>Data types map as: Bool (bit/coil), Byte (0–255), Int (Int16), Word (UInt16),
+DInt (Int32), DWord (UInt32) and Real (Float32).</li>
+</ul>
+<div class="note">Modbus is read-only in this app (functions 1–4). Leave a small gap
+between tags of different devices; requests are sent per tag with a timeout per PLC.</div>
+
+<h2>4. Tags and addresses</h2>
+<table>
+<tr><th>Address</th><th>Data type</th><th>Meaning</th></tr>
+<tr><td><code>DB1.DBD0</code></td><td>Real / DInt / DWord</td><td>Double word in data block 1, byte 0</td></tr>
+<tr><td><code>DB1.DBX0.0</code></td><td>Bool</td><td>Bit 0 of byte 0 in DB1</td></tr>
+<tr><td><code>DB1.DBW2</code></td><td>Int / Word</td><td>Word in DB1, byte 2</td></tr>
+<tr><td><code>MW20</code></td><td>Int / Word</td><td>Memory word 20</td></tr>
+<tr><td><code>M10.0</code></td><td>Bool</td><td>Memory bit 10.0</td></tr>
+<tr><td><code>I0.0</code> / <code>QW2</code></td><td>Bool / Word</td><td>Input / output area</td></tr>
+</table>
+<p>For OPC UA, the address is the NodeId, e.g.
+<code>ns=3;s="DB1".Temperature</code> or <code>ns=4;i=1234</code>.</p>
+
+<h2>5. Scaling and units</h2>
+<p>Each tag can be converted to engineering units. The stored value is:</p>
+<p><code>value = raw × scale + offset</code></p>
+<table>
+<tr><th>Signal</th><th>Raw range</th><th>Scale</th><th>Offset</th><th>Unit</th></tr>
+<tr><td>Level 0–100 %</td><td>0–27648</td><td>0.0036169</td><td>0</td><td>%</td></tr>
+<tr><td>Pressure 0–16 bar</td><td>0–27648</td><td>0.0005787</td><td>0</td><td>bar</td></tr>
+<tr><td>Temperature in tenths of °C</td><td>253 → 25.3</td><td>0.1</td><td>0</td><td>°C</td></tr>
+</table>
+<p>The unit is appended to the Excel column header, e.g. <code>Temperature (°C)</code>.</p>
+
+<h2>6. Scheduling</h2>
+<ul>
+<li><b>Seconds</b> — fast values, e.g. every 2 s. The minimum is 0.1 s; lower
+values are clamped. Very small intervals are limited by the PLC and network
+response time, so pick a value your device can sustain.</li>
+<li><b>Minutes</b> — process trends, e.g. every 5 min.</li>
+<li><b>Hours</b> — slowly changing counters, e.g. every 1 h.</li>
+<li><b>Days</b> — every N × 24 h from the start of collection.</li>
+<li><b>Monthly</b> — once a month on a chosen Jalali day and time, e.g. day 1 at 08:00.
+If the month has fewer days, its last day is used.</li>
+</ul>
+<div class="note">All schedules use the Tehran time zone. In monthly mode the app waits
+for the scheduled moment; <b>Read now</b> forces an extra sample at any time.</div>
+
+<h3>Trigger bits (record on rising edge)</h3>
+<p>The PLC → <b>Trigger condition</b> tab lets you add one or more bit addresses. When the
+list is not empty, data rows are written only when a trigger has a rising edge (0 → 1);
+the schedule still defines how often the PLC is read. <b>Any trigger</b>: each bit can
+write a row. <b>All triggers</b>: every bit must be high and the group must have just
+risen. The first read after connecting only initializes the states, so data starts on the
+next real edge. Choose a schedule interval shorter than the trigger pulse width, otherwise
+a short pulse can be missed. An empty list records every scheduled sample as before.</p>
+<p>Use normal bit addresses: <code>DB1.DBX0.0</code> or <code>M10.0</code> (S7),
+<code>C:5</code>, <code>DI:3</code> or <code>HR:0.3</code> (Modbus), or the OPC UA
+NodeId. <b>Read now</b> still requests a sample immediately; it is written only if the
+trigger rises at that moment.</p>
+
+<h3>Deadband (exception reporting)</h3>
+<p>Each tag has a <b>Deadband</b> value in the tag dialog. With 0 (default) every
+scheduled sample is written. With a positive value a sample is written only when at
+least one tag changes by its deadband or more (engineering units, after scaling). For
+Bool tags use 1 to record only on state changes. This keeps Excel files small for slow
+signals. <b>Read now</b> always writes a row. When trigger bits are configured they
+decide recording and the deadband is ignored.</p>
+
+<h2>7. Excel storage</h2>
+<p>Each PLC has its own folder and its own storage settings:</p>
+<table>
+<tr><th>Mode</th><th>File</th><th>Sheets</th></tr>
+<tr><td>Monthly (default)</td><td><code>PLC1_1405-09.xlsx</code></td><td>One sheet per Jalali day: <code>1405-09-18</code></td></tr>
+<tr><td>Daily</td><td><code>PLC1_1405-09-18.xlsx</code></td><td><code>1405-09-18</code></td></tr>
+<tr><td>Single rotating</td><td><code>PLC1.xlsx</code></td><td><code>data</code>, <code>data-2</code>, …</td></tr>
+</table>
+<ul>
+<li>When a sheet reaches <b>Max rows</b>, a new sheet is created (<code>1405-09-18-2</code>).</li>
+<li>When a file reaches <b>Max file size</b>, a new part file is created (<code>PLC1_1405-09_p2.xlsx</code>).</li>
+<li>Data is flushed to disk every <i>Flush interval</i> seconds (default 30) and when
+the worker stops, so a power loss loses at most the last flush window.</li>
+<li>The date and time columns are Jalali; enable <b>milliseconds</b> if you need them.</li>
+<li>Every row also stores <b>UTC</b> (ISO 8601), a per-sheet <b>Seq</b> number, a
+<b>Quality</b> flag (<code>Good</code>, <code>Uncertain</code> or <code>Gap</code>) and a
+<b>Note</b> column (gap duration). Quality is <code>Uncertain</code> when some tags could
+not be read or OPC UA returned a non-good StatusCode. After a disconnection a
+<code>Gap</code> row marks the outage. Older files gain these columns automatically on
+the next write; earlier rows stay blank.</li>
+<li><b>File name pattern</b>: in the PLC storage page you can set a custom file name,
+e.g. <code>{name}_{date}</code>. Available tokens: <code>{name}</code>,
+<code>{year}</code>, <code>{month}</code>, <code>{day}</code>, <code>{ym}</code>
+(1405-09) and <code>{date}</code> (1405-09-18). Leave empty to keep the default name.</li>
+</ul>
+<div class="warn">If the Excel file is open in Excel, the app automatically closes that
+workbook (via COM) before saving and logs it. If it cannot close it (e.g. a modal
+dialog is open in Excel), the sample stays in memory and is written on the next
+flush after the file is closed.</div>
+
+<h3>Google Sheets mirroring</h3>
+<p>Each PLC can mirror its rows into a Google Sheet. No Google password or API key is
+needed; you create a small Apps Script web app once and paste its URL in the PLC
+storage page.</p>
+<ol>
+<li>Open your Google Sheet → <b>Extensions → Apps Script</b>.</li>
+<li>Paste the script below, replace <code>CHANGE_ME</code> with a secret phrase and save.</li>
+<li><b>Deploy → New deployment → Web app</b>; execute as <i>Me</i> and allow access
+to <i>Anyone</i>. Copy the <code>/exec</code> URL.</li>
+<li>In the PLC → Storage → Google Sheets, paste the URL and the same secret, then save.</li>
+<li>Start collection; rows appear in a sheet named after the Jalali date
+(<code>1405-09-18</code>) and the first row contains the headers.</li>
+</ol>
+<div class="note">If Google Sheets is unreachable, rows are queued in a local outbox
+file inside the PLC folder and retried automatically. The outbox is capped at 50 MB;
+when exceeded, the oldest queued entries are dropped with a warning in the event log.</div>
+<pre><code dir="ltr">function doPost(e) {
+  var data = JSON.parse(e.postData.contents);
+  var secret = "CHANGE_ME";
+  if (data.token !== secret) {
+    return ContentService.createTextOutput("forbidden");
+  }
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(data.sheet) || ss.insertSheet(data.sheet);
+  if (sh.getLastRow() === 0) sh.appendRow(data.headers);
+  if (data.rows.length > 0) {
+    sh.getRange(sh.getLastRow() + 1, 1, data.rows.length, data.headers.length)
+      .setValues(data.rows);
+  }
+  return ContentService.createTextOutput("ok");
+}</code></pre>
+<div class="note">Failed uploads are retried twice; a temporary network error is logged
+and syncing resumes automatically. Change the deployment URL or secret only while the
+PLC is stopped.</div>
+
+<h2>8. Status, log and errors</h2>
+<table>
+<tr><th>Status</th><th>Meaning</th></tr>
+<tr><td>Connected</td><td>Reading data on schedule.</td></tr>
+<tr><td>Connecting</td><td>Trying to connect or between retries.</td></tr>
+<tr><td>Error / Disconnected</td><td>Connection or read failed; see the tooltip and live log.</td></tr>
+<tr><td>Stopped</td><td>Collection is stopped by the user.</td></tr>
+</table>
+<p>A failing tag does not stop the other tags: it is logged once and skipped until it
+works again. If <i>all</i> tags fail, the connection is considered broken and retried
+every <i>Retry interval</i>.</p>
+<p>Use <b>Read now</b> to take an immediate sample without waiting for the schedule.</p>
+<p>The <b>Samples today</b> and per-PLC <b>Errors</b> counters are saved when the app quits
+(and every few seconds while running), so they survive a restart. Only the samples
+counter resets at the start of each new Jalali day; error counters keep accumulating.</p>
+
+<h2>9. History and reports</h2>
+<p>The second tab keeps a permanent log of connections, disconnections, tag errors,
+configuration changes and storage problems in a local database. Filter by PLC and by
+Jalali date range (format <code>1405-09-18</code>), then export to Excel. The export
+contains an <i>Events</i> sheet and a per-PLC <i>Summary</i> sheet.</p>
+<p><b>Clear history</b> deletes all stored communication events after a confirmation.
+This cannot be undone but does not touch Excel files or the sample/error counters.</p>
+
+<h2>10. Tray, autostart and notifications</h2>
+<ul>
+<li>Closing the window hides the app in the system tray; collection continues.</li>
+<li>Right-click the tray icon to show the window, start/stop all, or quit.</li>
+<li>Enable <b>Start automatically with Windows</b> in Settings to run minimized at login.</li>
+<li>When a connection drops you get a tray notification (can be disabled per PLC).</li>
+</ul>
+
+<h2>11. Appearance, sleep, service and backups</h2>
+<ul>
+<li><b>Theme</b>: Settings → Theme switches between Fluent light and dark immediately;
+the choice is saved.</li>
+<li><b>Prevent sleep</b>: Settings → Prevent system sleep keeps Windows awake while
+collection is running (the display may still turn off).</li>
+<li><b>Column widths</b>: drag any column border in the PLC list, log and history
+tables; widths are remembered per table.</li>
+<li><b>Windows service</b>: Settings → Windows service installs a background service
+that collects data without the window, starts with Windows and keeps running after
+logoff. It needs administrator rights; status/log is in
+<code>%APPDATA%\\PLCLogger\\service.log</code>. Command line:
+<code>python service.py install|start|stop|remove|status|run</code>.
+Keep either the app or the service running for a given PLC, not both, to avoid duplicate rows.</li>
+<li><b>Backup / restore</b>: Settings → Backup &amp; restore saves all settings, PLC
+definitions, tags, trigger bits and storage options into a ZIP. Restoring replaces the
+current configuration (Excel data and history database are kept).</li>
+</ul>
+
+<h2>12. Troubleshooting</h2>
+<table>
+<tr><th>Problem</th><th>Solution</th></tr>
+<tr><td>S7 connection refused</td><td>Ping the PLC, check rack/slot, port 102, firewall, and PUT/GET permission.</td></tr>
+<tr><td>S7 reads fail while connected</td><td>Disable "Optimized block access" on the DB; check DB number and byte offset.</td></tr>
+<tr><td>OPC UA "BadSecurityChecksFailed"</td><td>Trust the generated client certificate in the PLC and use the same security policy.</td></tr>
+<tr><td>OPC UA "BadNodeIdUnknown"</td><td>Check namespace index and the exact NodeId (e.g. <code>ns=3;s="DB1".Temp</code>).</td></tr>
+<tr><td>Excel file is not updating</td><td>Close the file in Excel; check the live log for storage errors.</td></tr>
+<tr><td>Monthly sample did not run</td><td>Check that the worker is started and the day/time is correct; the next sample time is shown in the status tooltip.</td></tr>
+<tr><td>Modbus "illegal data address"</td><td>Check the area (HR/IR/C/DI), the zero-based offset (40001 → HR:0) and the register count of the data type.</td></tr>
+<tr><td>Modbus float looks wrong</td><td>Try another 32-bit byte order (ABCD, BADC, CDAB, DCBA) in the PLC window.</td></tr>
+<tr><td>Service install fails</td><td>Run the app as administrator; pywin32 must be installed. Check the error text and <code>service.log</code>.</td></tr>
+</table>
+
+<h2>13. Practical tips</h2>
+<ul>
+<li>Start with the simulator to confirm storage and folder settings.</li>
+<li>Add one tag first, verify it with <b>Test connection</b>, then add the rest.</li>
+<li>Use scaling so the Excel data is directly usable in reports.</li>
+<li>Keep collection intervals reasonable; each sample is written to Excel and also
+appears in the live log.</li>
+</ul>
+"""
+
+_GUIDE_FA = """
+<h1>PLC Logger — راهنمای استفاده</h1>
+<p>این برنامه داده PLC های زیمنس S7-1200 و S7-300 و سایر تجهیزات را به‌صورت زمان‌بندی‌شده
+می‌خواند و هر نمونه را با تاریخ و ساعت شمسی در اکسل ذخیره می‌کند. سه پروتکل پشتیبانی می‌شود:
+OPC UA (سرور داخلی PLC)، S7 مستقیم (Snap7) و Modbus TCP.</p>
+
+<h2>۱. شروع سریع</h2>
+<ol>
+<li>در اولین اجرا یک <b>PLC نمونه (شبیه‌ساز)</b> ساخته می‌شود که بدون سخت‌افزار، فایل اکسل
+واقعی تولید می‌کند؛ می‌توانید همه امکانات را بی‌خطر امتحان کنید.</li>
+<li>ردیف PLC را انتخاب کرده و <b>ویرایش</b> را بزنید یا با <b>افزودن PLC</b> یک PLC جدید بسازید.</li>
+<li>در تب تگ‌ها حداقل یک آدرس داده اضافه کنید (قالب آدرس‌ها در بخش ۴ آمده است).</li>
+<li><b>شروع</b> (یا <b>شروع همه</b>) را بزنید. ستون وضعیت سبز می‌شود و پس از چند ثانیه
+زمان آخرین نمونه نمایش داده می‌شود.</li>
+<li>با دکمه <b>باز کردن پوشه</b> فایل اکسل تولیدشده را در Explorer ببینید.</li>
+<li>روی ردیف PLC راست‌کلیک کنید تا منوی سریع (شروع/توقف، خواندن فوری، ویرایش، تگ‌ها،
+پوشه، حذف) باز شود. <b>حذف</b> فقط تعریف PLC را پاک می‌کند؛ فایل‌های اکسل و تاریخچه
+روی دیسک باقی می‌مانند.</li>
+</ol>
+<div class="note">نکته: دکمه <b>تست اتصال</b> در پنجره PLC یک بار متصل می‌شود و اولین تگ را
+می‌خواند؛ پیش از شروع جمع‌آوری، سیم‌بندی و آدرس‌ها را با آن بررسی کنید.</div>
+
+<h2>۲. تعریف PLC — OPC UA</h2>
+<ul>
+<li><b>آدرس Endpoint</b>: مثلاً <code dir="ltr">opc.tcp://192.168.0.10:4840</code></li>
+<li><b>سیاست امنیتی</b>: برای شبکه آزمایشی <code>None</code> و برای محیط واقعی
+<code>Basic256Sha256</code> با Sign &amp; Encrypt.</li>
+<li>در حالت Basic256Sha256 گواهی کلاینت خودکار در مسیر
+<code dir="ltr">%APPDATA%\\PLCLogger\\certs</code> ساخته می‌شود. آن را در فهرست گواهی‌های
+مورد اعتماد PLC وارد کنید (TIA Portal: OPC UA server ← Security ← Trusted client certificates).</li>
+<li>در صورت نیاز نام کاربری و رمز عبور را وارد کنید.</li>
+</ul>
+<p>در TIA Portal سرور OPC UA را فعال کنید (Properties CPU ← OPC UA ← Server) و مطمئن شوید
+رابط روی شبکه درست فعال است.</p>
+
+<h2>۳. تعریف PLC — S7 مستقیم</h2>
+<ul>
+<li>آدرس IP را وارد کنید. پورت معمولاً <code>102</code> است.</li>
+<li>پیش‌فرض: S7-1200 ← Rack <code>0</code> و Slot <code>1</code>؛
+S7-300 ← Rack <code>0</code> و Slot <code>2</code>.</li>
+<li>S7-300 سرور OPC UA داخلی ندارد؛ برای آن از S7 مستقیم استفاده کنید.</li>
+</ul>
+<div class="warn">در TIA Portal باید ارتباط PUT/GET مجاز باشد
+(Properties CPU ← Protection &amp; Security ← Connection mechanisms ← permit PUT/GET).
+برای S7-1200 گزینه «Optimized block access» در خواص DB را هم غیرفعال کنید،
+وگرنه خواندن مستقیم ناموفق می‌شود.</div>
+
+<h3>Modbus TCP</h3>
+<ul>
+<li><b>آدرس IP</b> و <b>پورت</b> سرور Modbus را وارد کنید (پیش‌فرض <code>502</code>).</li>
+<li><b>شناسه واحد / اسلیو</b> معمولاً <code>1</code> است؛ اگر گیت‌وی Modbus TCP به RTU
+دارید، شماره اسلیو دستگاه را وارد کنید.</li>
+<li><b>ترتیب بایت ۳۲ بیتی</b> نحوه ترکیب دو رجیستر برای Int32/UInt32/Float را تعیین می‌کند:
+<code>ABCD</code> (پیش‌فرض)، <code>BADC</code>، <code>CDAB</code> یا <code>DCBA</code>.
+اگر Float32 نادرست بود، ترتیب دیگری را امتحان کنید.</li>
+<li>آدرس تگ‌ها: <code>HR:0</code> (رجیستر نگهدارنده)، <code>IR:10</code> (رجیستر ورودی)،
+<code>C:5</code> (کویل) و <code>DI:3</code> (ورودی دیجیتال). آدرس‌های کلاسیک
+<code>40001</code> / <code>30001</code> / <code>10001</code> / <code>00001</code> هم پذیرفته می‌شوند.</li>
+<li>برای یک بیت داخل رجیستر، با نوع Bool از پسوند بیت استفاده کنید؛ مثلاً <code>HR:10.3</code>.</li>
+<li>نگاشت انواع داده: Bool (بیت/کویل)، Byte (۰ تا ۲۵۵)، Int (Int16)، Word (UInt16)،
+DInt (Int32)، DWord (UInt32) و Real (Float32).</li>
+</ul>
+<div class="note">خواندن Modbus در این برنامه فقط‌خواندنی است (توابع ۱ تا ۴). هر تگ
+به‌صورت جداگانه با تایم‌اوت PLC خوانده می‌شود.</div>
+
+<h2>۴. تگ‌ها و آدرس‌دهی</h2>
+<table>
+<tr><th>آدرس</th><th>نوع داده</th><th>معنی</th></tr>
+<tr><td><code>DB1.DBD0</code></td><td>Real / DInt / DWord</td><td>دابل‌ورد در DB1، بایت ۰</td></tr>
+<tr><td><code>DB1.DBX0.0</code></td><td>Bool</td><td>بیت ۰ از بایت ۰ در DB1</td></tr>
+<tr><td><code>DB1.DBW2</code></td><td>Int / Word</td><td>ورد در DB1، بایت ۲</td></tr>
+<tr><td><code>MW20</code></td><td>Int / Word</td><td>حافظه M، ورد ۲۰</td></tr>
+<tr><td><code>M10.0</code></td><td>Bool</td><td>بیت حافظه ۱۰.۰</td></tr>
+<tr><td><code>I0.0</code> / <code>QW2</code></td><td>Bool / Word</td><td>ناحیه ورودی / خروجی</td></tr>
+</table>
+<p>در OPC UA آدرس همان NodeId است؛ مثلاً
+<code dir="ltr">ns=3;s="DB1".Temperature</code> یا <code dir="ltr">ns=4;i=1234</code>.</p>
+
+<h2>۵. مقیاس‌گذاری و واحد مهندسی</h2>
+<p>برای هر تگ می‌توانید ضریب، آفست و واحد تعریف کنید. مقدار ذخیره‌شده برابر است با:</p>
+<p><code>value = raw × scale + offset</code></p>
+<table>
+<tr><th>سیگنال</th><th>مقدار خام</th><th>ضریب</th><th>آفست</th><th>واحد</th></tr>
+<tr><td>سطح ۰ تا ۱۰۰٪</td><td>0–27648</td><td>0.0036169</td><td>0</td><td>%</td></tr>
+<tr><td>فشار ۰ تا ۱۶ بار</td><td>0–27648</td><td>0.0005787</td><td>0</td><td>bar</td></tr>
+<tr><td>دما با واحد دهم درجه</td><td>253 → 25.3</td><td>0.1</td><td>0</td><td>°C</td></tr>
+</table>
+<p>واحد به سرستون اکسل اضافه می‌شود؛ مثلاً <code>دما (°C)</code>.</p>
+
+<h2>۶. زمان‌بندی</h2>
+<ul>
+<li><b>ثانیه</b> — مقادیر سریع، مثلاً هر ۲ ثانیه. حداقل بازه ۰.۱ ثانیه است و
+مقادیر کمتر به همین عدد محدود می‌شوند. بازه‌های بسیار کوچک تابع زمان پاسخ
+PLC و شبکه هستند؛ مقداری انتخاب کنید که دستگاه پشتیبانی می‌کند.</li>
+<li><b>دقیقه</b> — روند فرآیند، مثلاً هر ۵ دقیقه.</li>
+<li><b>ساعت</b> — شمارنده‌های کند، مثلاً هر ۱ ساعت.</li>
+<li><b>روز</b> — هر N × ۲۴ ساعت از زمان شروع جمع‌آوری.</li>
+<li><b>ماهانه</b> — یک بار در ماه، در روز و ساعت شمسی مشخص؛ مثلاً روز ۱ ساعت ۰۸:۰۰.
+اگر ماه کوتاه‌تر باشد، آخرین روز ماه استفاده می‌شود.</li>
+</ul>
+<div class="note">همه زمان‌ها به وقت تهران هستند. در حالت ماهانه برنامه تا لحظه مقرر
+صبر می‌کند؛ دکمه <b>خواندن فوری</b> در هر زمان یک نمونه اضافه می‌گیرد.</div>
+
+<h3>بیت‌های تریگر (ثبت با لبه بالا رونده)</h3>
+<p>در تب <b>شرط تریگر</b> پنجره PLC می‌توانید یک یا چند آدرس بیت اضافه کنید. تا وقتی
+فهرست خالی است همه نمونه‌های زمان‌بندی‌شده ثبت می‌شوند؛ به‌محض افزودن بیت، سطر فقط
+وقتی نوشته می‌شود که تریگر لبه بالا رونده (۰ → ۱) داشته باشد. زمان‌بندی همچنان تعیین
+می‌کند PLC هر چند وقت خوانده شود. <b>هر تریگر</b>: بالا رفتن هر بیت یک سطر ثبت می‌کند.
+<b>همه تریگرها</b>: باید همه بیت‌ها بالا باشند و گروه تازه بالا رفته باشد. اولین خواندن
+پس از اتصال فقط وضعیت را مقداردهی می‌کند و ثبت از لبه واقعی بعدی شروع می‌شود. بازه
+زمان‌بندی را کوتاه‌تر از مدت پالس تریگر انتخاب کنید تا پالس‌های کوتاه از دست نروند.</p>
+<p>آدرس‌ها همان آدرس بیت‌های معمولی هستند: <code>DB1.DBX0.0</code> یا <code>M10.0</code>
+برای S7، <code>C:5</code>، <code>DI:3</code> یا <code>HR:0.3</code> برای Modbus و
+NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همچنان فوراً نمونه می‌گیرد، اما فقط اگر
+در همان لحظه لبه تریگر داشته باشد در اکسل نوشته می‌شود.</p>
+
+<h3>باند مرده (ثبت استثناها)</h3>
+<p>هر تگ در پنجره ویرایش، مقدار <b>باند مرده</b> دارد. مقدار ۰ (پیش‌فرض) یعنی ثبت در
+هر نمونه زمان‌بندی‌شده. با مقدار مثبت، سطر فقط وقتی نوشته می‌شود که دست‌کم یکی از
+تگ‌ها به اندازه باند مرده یا بیشتر تغییر کند (در واحد مهندسی و پس از مقیاس‌گذاری).
+برای تگ بولی مقدار ۱ بگذارید تا فقط با تغییر وضعیت ثبت شود. این کار حجم اکسل را برای
+سیگنال‌های کند کم می‌کند. <b>خواندن فوری</b> همیشه یک سطر می‌نویسد. اگر بیت تریگر
+تعریف شده باشد، تریگر ملاک ثبت است و باند مرده نادیده گرفته می‌شود.</p>
+
+<h2>۷. ذخیره‌سازی اکسل</h2>
+<p>هر PLC پوشه و تنظیمات ذخیره‌سازی مستقل دارد:</p>
+<table>
+<tr><th>حالت</th><th>نام فایل</th><th>شیت‌ها</th></tr>
+<tr><td>ماهانه (پیش‌فرض)</td><td><code>PLC1_1405-09.xlsx</code></td><td>یک شیت برای هر روز شمسی: <code>1405-09-18</code></td></tr>
+<tr><td>روزانه</td><td><code>PLC1_1405-09-18.xlsx</code></td><td><code>1405-09-18</code></td></tr>
+<tr><td>تجمعی با چرخش</td><td><code>PLC1.xlsx</code></td><td><code>data</code>، <code>data-2</code>، …</td></tr>
+</table>
+<ul>
+<li>با رسیدن به <b>حداکثر سطر</b> شیت جدید ساخته می‌شود (<code>1405-09-18-2</code>).</li>
+<li>با رسیدن به <b>حداکثر حجم</b> فایل جدید ساخته می‌شود (<code>PLC1_1405-09_p2.xlsx</code>).</li>
+<li>نوشتن روی دیسک هر «فاصله ذخیره موقت» (پیش‌فرض ۳۰ ثانیه) و هنگام توقف انجام می‌شود؛
+در بدترین حالت فقط داده همان بازه را از دست می‌دهید.</li>
+<li>ستون تاریخ و ساعت شمسی است؛ در صورت نیاز میلی‌ثانیه را فعال کنید.</li>
+<li>هر سطر این ستون‌ها را هم دارد: <b>UTC</b> (ISO 8601)، <b>شماره نمونه</b> در هر شیت،
+<b>کیفیت</b> (<code>Good</code>، <code>Uncertain</code> یا <code>Gap</code>) و
+<b>یادداشت</b> (مدت گپ). کیفیت وقتی <code>Uncertain</code> می‌شود که چند تگ خوانده
+نشوند یا OPC UA کد StatusCode غیر Good برگرداند. پس از قطعی، یک سطر <code>Gap</code>
+مدت قطعی را علامت می‌زند. فایل‌های قدیمی در نخستین نوشتن بعدی این ستون‌ها را خودکار
+می‌گیرند؛ سطرهای قبلی خالی می‌مانند.</li>
+<li><b>الگوی نام فایل</b>: در صفحه ذخیره‌سازی PLC می‌توانید نام فایل را دلخواه کنید؛
+مثلاً <code>{name}_{date}</code>. کلمات قابل استفاده: <code>{name}</code>،
+<code>{year}</code>، <code>{month}</code>، <code>{day}</code>، <code>{ym}</code>
+(۱۴۰۵-۰۹) و <code>{date}</code> (۱۴۰۵-۰۹-۱۸). خالی = نام پیش‌فرض.</li>
+</ul>
+<div class="warn">اگر فایل اکسل در اکسل باز باشد، برنامه پیش از ذخیره همان Workbook را
+(از طریق COM) می‌بندد و در لاگ ثبت می‌کند. اگر بستن ممکن نباشد (مثلاً پنجره مودال باز
+باشد)، نمونه در حافظه می‌ماند و در ذخیره موقت بعدی پس از بستن فایل نوشته می‌شود.</div>
+
+<h3>همگام‌سازی با Google Sheets</h3>
+<p>هر PLC می‌تواند سطرهای خود را در یک گوگل شیت هم ثبت کند. به رمز گوگل یا کلید API
+نیازی نیست؛ یک بار یک Web App از Apps Script می‌سازید و آدرس آن را در صفحه ذخیره‌سازی
+PLC وارد می‌کنید.</p>
+<ol>
+<li>گوگل شیت خود را باز کنید → <b>Extensions → Apps Script</b>.</li>
+<li>کد زیر را جای‌گذاری کنید، عبارت <code>CHANGE_ME</code> را با یک رمز دلخواه عوض
+کنید و ذخیره کنید.</li>
+<li><b>Deploy → New deployment → Web app</b>؛ اجرا به‌عنوان <i>Me</i> و دسترسی
+<i>Anyone</i>. آدرس <code>/exec</code> را کپی کنید.</li>
+<li>در PLC → ذخیره‌سازی → Google Sheets، آدرس و همان رمز را وارد و ذخیره کنید.</li>
+<li>جمع‌آوری را شروع کنید؛ سطرها در شیتی به نام تاریخ شمسی (<code>1405-09-18</code>)
+و سطر اول شامل سرستون‌ها ثبت می‌شوند.</li>
+</ol>
+<div class="note">اگر گوگل شیت در دسترس نباشد، سطرها در یک فایل صف محلی داخل پوشه PLC
+ذخیره و به‌طور خودکار دوباره ارسال می‌شوند. حجم صف حداکثر ۵۰ مگابایت است؛ با عبور از
+این حد، قدیمی‌ترین سطرها حذف و هشدار در لاگ رویدادها ثبت می‌شود.</div>
+<pre><code dir="ltr">function doPost(e) {
+  var data = JSON.parse(e.postData.contents);
+  var secret = "CHANGE_ME";
+  if (data.token !== secret) {
+    return ContentService.createTextOutput("forbidden");
+  }
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(data.sheet) || ss.insertSheet(data.sheet);
+  if (sh.getLastRow() === 0) sh.appendRow(data.headers);
+  if (data.rows.length > 0) {
+    sh.getRange(sh.getLastRow() + 1, 1, data.rows.length, data.headers.length)
+      .setValues(data.rows);
+  }
+  return ContentService.createTextOutput("ok");
+}</code></pre>
+<div class="note">ارسال ناموفق دو بار دیگر تلاش می‌شود؛ خطای موقت شبکه در لاگ ثبت و
+همگام‌سازی خودکار ادامه پیدا می‌کند. آدرس یا رمز را فقط وقتی PLC متوقف است تغییر دهید.</div>
+
+<h2>۸. وضعیت، لاگ و خطاها</h2>
+<table>
+<tr><th>وضعیت</th><th>معنی</th></tr>
+<tr><td>متصل</td><td>داده‌ها طبق زمان‌بندی خوانده می‌شوند.</td></tr>
+<tr><td>در حال اتصال</td><td>تلاش برای اتصال یا فاصله بین تلاش‌ها.</td></tr>
+<tr><td>خطا / قطع</td><td>اتصال یا خواندن ناموفق؛ Tooltip و لاگ زنده را ببینید.</td></tr>
+<tr><td>متوقف</td><td>جمع‌آوری توسط کاربر متوقف شده است.</td></tr>
+</table>
+<p>خطای یک تگ بقیه تگ‌ها را متوقف نمی‌کند: یک بار در لاگ ثبت می‌شود و تا رفع مشکل
+رد می‌شود. اگر <i>همه</i> تگ‌ها خطا بدهند، اتصال قطع تلقی شده و هر «فاصله تلاش مجدد»
+دوباره وصل می‌شود.</p>
+<p>با <b>خواندن فوری</b> بدون انتظار برای زمان‌بندی، یک نمونه فوری بگیرید.</p>
+<p>شمارنده <b>نمونه‌های امروز</b> و ستون <b>خطاها</b> هنگام خروج از برنامه (و هر چند
+ثانیه حین اجرا) ذخیره می‌شوند و پس از اجرای مجدد باقی می‌مانند. فقط شمارنده نمونه‌ها
+در شروع هر روز شمسی جدید صفر می‌شود؛ شمارنده خطاها تجمعی می‌ماند.</p>
+
+<h2>۹. تاریخچه و گزارش</h2>
+<p>تب دوم، سابقه دائمی اتصال/قطع، خطای تگ‌ها، تغییر تنظیمات و خطاهای ذخیره‌سازی را در یک
+پایگاه‌داده محلی نگه می‌دارد. با PLC و بازه تاریخ شمسی (مثل <code>1405-09-18</code>)
+فیلتر کنید و خروجی اکسل بگیرید. فایل خروجی شامل شیت <i>رویدادها</i> و شیت <i>خلاصه</i>
+برای هر PLC است.</p>
+<p>دکمه <b>پاک کردن تاریخچه</b> پس از تأیید، همه رویدادهای ارتباطی ذخیره‌شده را حذف
+می‌کند. این عمل برگشت‌پذیر نیست اما به فایل‌های اکسل و شمارنده‌های نمونه/خطا کاری ندارد.</p>
+
+<h2>۱۰. سینی سیستم، استارت خودکار و اعلان</h2>
+<ul>
+<li>بستن پنجره برنامه را در سینی سیستم نگه می‌دارد؛ جمع‌آوری ادامه می‌یابد.</li>
+<li>راست‌کلیک روی آیکون سینی: نمایش پنجره، شروع/توقف همه، خروج.</li>
+<li>در تنظیمات، <b>شروع خودکار با ویندوز</b> را فعال کنید تا برنامه در ورود به ویندوز
+به‌صورت Minimize اجرا شود.</li>
+<li>هنگام قطع ارتباط، اعلان سینی نمایش داده می‌شود (برای هر PLC قابل غیرفعال‌سازی است).</li>
+</ul>
+
+<h2>۱۱. ظاهر، خواب سیستم، سرویس و پشتیبان‌گیری</h2>
+<ul>
+<li><b>تم</b>: تنظیمات ← تم، بین روشن و تاریک Fluent جابه‌جا می‌شود و فوراً اعمال و ذخیره می‌شود.</li>
+<li><b>جلوگیری از خواب</b>: تنظیمات ← جلوگیری از خواب سیستم، تا زمانی که جمع‌آوری فعال است
+از خواب رفتن ویندوز جلوگیری می‌کند (خاموش شدن نمایشگر همچنان ممکن است).</li>
+<li><b>عرض ستون‌ها</b>: لبه هر ستون را در جدول PLC ها، لاگ و تاریخچه بکشید؛ عرض‌ها برای
+هر جدول به‌خاطر سپرده می‌شود.</li>
+<li><b>سرویس ویندوز</b>: تنظیمات ← سرویس ویندوز، یک سرویس پس‌زمینه نصب می‌کند که بدون پنجره
+داده جمع می‌کند، با ویندوز شروع می‌شود و پس از خروج کاربر هم اجرا می‌ماند. نیازمند دسترسی
+Administrator است؛ وضعیت و لاگ در <code dir="ltr">%APPDATA%\\PLCLogger\\service.log</code> است.
+خط فرمان: <code dir="ltr">python service.py install|start|stop|remove|status|run</code>.
+برای هر PLC فقط یکی از برنامه یا سرویس را فعال نگه دارید تا داده تکراری ثبت نشود.</li>
+<li><b>پشتیبان‌گیری / بازیابی</b>: تنظیمات ← پشتیبان‌گیری، تمام تنظیمات، تعریف PLC ها،
+تگ‌ها، بیت‌های تریگر و گزینه‌های ذخیره را در یک ZIP ذخیره می‌کند. بازیابی، تنظیمات فعلی
+را جایگزین می‌کند (فایل‌های اکسل و پایگاه‌داده تاریخچه حفظ می‌شوند).</li>
+</ul>
+
+<h2>۱۲. رفع اشکال</h2>
+<table>
+<tr><th>مشکل</th><th>راه‌حل</th></tr>
+<tr><td>اتصال S7 برقرار نمی‌شود</td><td>Ping PLC، بررسی Rack/Slot، پورت ۱۰۲، فایروال و مجوز PUT/GET.</td></tr>
+<tr><td>اتصال S7 هست ولی خواندن خطا می‌دهد</td><td>«Optimized block access» را در DB غیرفعال کنید؛ شماره DB و بایت را بررسی کنید.</td></tr>
+<tr><td>خطای OPC UA با BadSecurityChecksFailed</td><td>گواهی کلاینت تولیدشده را در PLC Trust کنید و همان سیاست امنیتی را انتخاب کنید.</td></tr>
+<tr><td>خطای BadNodeIdUnknown</td><td>index فضای نام و NodeId دقیق را بررسی کنید (مثل <code dir="ltr">ns=3;s="DB1".Temp</code>).</td></tr>
+<tr><td>فایل اکسل به‌روز نمی‌شود</td><td>فایل را در اکسل ببندید؛ لاگ زنده را برای خطای ذخیره‌سازی ببینید.</td></tr>
+<tr><td>نمونه ماهانه اجرا نشد</td><td>از اجرا بودن PLC و صحت روز/ساعت مطمئن شوید؛ زمان نمونه بعدی در Tooltip وضعیت است.</td></tr>
+<tr><td>خطای Modbus با illegal data address</td><td>ناحیه (HR/IR/C/DI)، آفست صفر‌مبنا (40001 ← HR:0) و تعداد رجیستر نوع داده را بررسی کنید.</td></tr>
+<tr><td>مقدار Float در Modbus نادرست است</td><td>در پنجره PLC ترتیب بایت ۳۲ بیتی دیگری (ABCD، BADC، CDAB، DCBA) را امتحان کنید.</td></tr>
+<tr><td>نصب سرویس ناموفق است</td><td>برنامه را با دسترسی Administrator اجرا کنید و از نصب pywin32 مطمئن شوید؛ متن خطا و <code>service.log</code> را ببینید.</td></tr>
+</table>
+
+<h2>۱۳. نکات کاربردی</h2>
+<ul>
+<li>ابتدا با شبیه‌ساز، مسیر پوشه و تنظیمات ذخیره‌سازی را تأیید کنید.</li>
+<li>اول یک تگ اضافه کنید و با <b>تست اتصال</b> صحتش را ببینید، بعد بقیه تگ‌ها را اضافه کنید.</li>
+<li>از مقیاس‌گذاری استفاده کنید تا داده اکسل مستقیماً قابل استفاده در گزارش باشد.</li>
+<li>بازه جمع‌آوری را منطقی انتخاب کنید؛ هر نمونه هم در اکسل نوشته می‌شود و هم در لاگ زنده دیده می‌شود.</li>
+</ul>
+"""
+
+
+class GuideDialog(QDialog):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(t("guide.title"))
+        self.resize(940, 720)
+
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(False)
+        html = _GUIDE_FA if get_language() == "fa" else _GUIDE_EN
+        direction = "rtl" if get_language() == "fa" else "ltr"
+        browser.setHtml(
+            f'<html dir="{direction}"><head>{_css()}</head><body>{html}</body></html>'
+        )
+
+        close_btn = QPushButton(t("btn.close"))
+        close_btn.setObjectName("Primary")
+        close_btn.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(close_btn)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 10)
+        layout.addWidget(browser, 1)
+        layout.addLayout(row)

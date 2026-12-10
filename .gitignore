@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Local runtime data
+*.xlsx
+*.xlsm
+*.log
+gsheet_outbox.jsonl
+history.db
+stats.json
+config.json
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

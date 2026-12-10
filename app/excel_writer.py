@@ -1,0 +1,451 @@
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import jdatetime
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from .excel_util import close_excel_workbook
+from .gsheet import GoogleSheetSync
+from .i18n import t, variants
+from .models import PlcConfig, TEHRAN
+
+_INVALID_FS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_INVALID_SHEET = re.compile(r"[\[\]:*?/\\]")
+_META_KEYS = ("excel.utc", "excel.seq", "excel.quality", "excel.note")
+_META_HEADERS = set()
+for _key in _META_KEYS:
+    _META_HEADERS.update(variants(_key))
+
+
+def _meta_headers() -> list[str]:
+    return [t(key) for key in _META_KEYS]
+
+
+def _utc_text(when: datetime) -> str:
+    utc = when.astimezone(timezone.utc)
+    return utc.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _disk_full(exc: BaseException) -> bool:
+    return getattr(exc, "errno", None) == 28 or getattr(exc, "winerror", None) in (
+        39,
+        112,
+    )
+
+
+def safe_filename(name: str) -> str:
+    return _INVALID_FS.sub("_", name).strip(" .") or "PLC"
+
+
+def safe_sheet_title(title: str) -> str:
+    return _INVALID_SHEET.sub("-", title).strip()[:31] or "data"
+
+
+def to_jalali(dt: datetime) -> jdatetime.datetime:
+    return jdatetime.datetime.fromgregorian(datetime=dt.astimezone(TEHRAN))
+
+
+def tag_header(tag) -> str:
+    return f"{tag.name} ({tag.unit})" if tag.unit else tag.name
+
+
+class ExcelWriter:
+    """Stores samples in Excel with Jalali dates; one writer per PLC.
+
+    Modes: monthly (daily sheets) / daily / single rotating file.
+    Sheets rotate on max_rows, files rotate on max_size_mb.
+    """
+
+    def __init__(
+        self,
+        plc: PlcConfig,
+        root: str,
+        flush_interval: float = 30.0,
+        on_log: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        self.plc = plc
+        self.root = Path(root)
+        base_dir = Path(plc.storage.folder) if plc.storage.folder else self.root
+        self.dir = base_dir / safe_filename(plc.name)
+        self.flush_interval = max(5.0, flush_interval)
+        self._log = on_log or (lambda msg: None)
+        self._lock = threading.RLock()
+        self._wb = None
+        self._ws = None
+        self._path: Optional[Path] = None
+        self._tag_columns: list[str] = []
+        self._meta_start = 0
+        self._rows_in_sheet = 0
+        self._part = 1
+        self._sheet_seq = 1
+        self._month_key = ""
+        self._day_key = ""
+        self._need_new_sheet = False
+        self._dirty = False
+        self._pending: list[tuple[datetime, dict[str, Any], str, str]] = []
+        self._lock_warned = False
+        self._last_save = time.monotonic()
+        self._gsync: Optional[GoogleSheetSync] = None
+        if plc.storage.gsheet_url:
+            self._gsync = GoogleSheetSync(
+                plc.storage.gsheet_url,
+                plc.storage.gsheet_token,
+                on_log=self._log,
+                outbox=self.dir / "gsheet_outbox.jsonl",
+            )
+
+    # ------------------------------------------------------------------ public
+    def append(
+        self,
+        values: dict[str, Any],
+        when: Optional[datetime] = None,
+        quality: str = "Good",
+        note: str = "",
+    ) -> None:
+        with self._lock:
+            self._pending.append(
+                (when or datetime.now(TEHRAN), values, quality, note)
+            )
+            self._drain()
+            self._maybe_flush()
+
+    def append_gap(self, start: datetime, end: datetime) -> None:
+        seconds = max(0.0, (end - start).total_seconds())
+        with self._lock:
+            self._pending.append(
+                (end, {}, "Gap", f"gap {seconds:.0f}s")
+            )
+            self._drain()
+            self._maybe_flush()
+
+    def _write_sample(
+        self, when: datetime, values: dict[str, Any], quality: str, note: str
+    ) -> None:
+        jd = to_jalali(when)
+        month = jd.strftime("%Y-%m")
+        day = jd.strftime("%Y-%m-%d")
+        if month != self._month_key:
+            self._save_close()
+            self._month_key = month
+            self._part = 1
+            self._sheet_seq = 1
+            self._need_new_sheet = False
+        if day != self._day_key:
+            self._sheet_seq = 1
+            self._need_new_sheet = False
+            self._day_key = day
+        if self._need_new_sheet:
+            self._sheet_seq += 1
+            self._need_new_sheet = False
+
+        path, title = self._target(jd)
+        self._open(path, title)
+        row = self._append_row(jd, when, values, quality, note)
+        if self._gsync is not None:
+            self._gsync.push(
+                {
+                    "file": path.name,
+                    "sheet": title,
+                    "headers": [
+                        t("excel.date"),
+                        t("excel.time"),
+                        *self._tag_columns,
+                        *_meta_headers(),
+                    ],
+                    "rows": [row],
+                }
+            )
+
+        max_rows = self.plc.storage.max_rows
+        if max_rows > 0 and self._rows_in_sheet >= max_rows:
+            self._need_new_sheet = True
+
+    def _drain(self) -> None:
+        while self._pending:
+            when, values, quality, note = self._pending[0]
+            try:
+                self._write_sample(when, values, quality, note)
+            except PermissionError:
+                if not self._lock_warned:
+                    self._lock_warned = True
+                    self._log(t("excel.pending_locked", n=len(self._pending)))
+                return
+            self._pending.pop(0)
+            self._lock_warned = False
+
+    def flush(self, force: bool = False) -> None:
+        with self._lock:
+            self._drain()
+            self._save()
+
+    def close(self) -> None:
+        with self._lock:
+            self._drain()
+            if self._pending:
+                self._log(t("excel.pending_lost", n=len(self._pending)))
+                self._pending.clear()
+            self._save_close()
+        if self._gsync is not None:
+            self._gsync.close()
+
+    # ----------------------------------------------------------------- private
+    def _pattern_stem(self, jd: jdatetime.datetime) -> str:
+        pattern = self.plc.storage.file_pattern.strip()
+        if not pattern:
+            return ""
+        mapping = {
+            "name": self.plc.name,
+            "ym": jd.strftime("%Y-%m"),
+            "date": jd.strftime("%Y-%m-%d"),
+            "year": jd.strftime("%Y"),
+            "month": jd.strftime("%m"),
+            "day": jd.strftime("%d"),
+        }
+
+        def replace(match: re.Match) -> str:
+            return mapping.get(match.group(1), match.group(0))
+
+        stem = re.sub(r"\{([A-Za-z_]+)\}", replace, pattern)
+        if stem.lower().endswith(".xlsx"):
+            stem = stem[:-5]
+        return safe_filename(stem)
+
+    def _target(self, jd: jdatetime.datetime) -> tuple[Path, str]:
+        mode = self.plc.storage.mode
+        name = safe_filename(self.plc.name)
+        custom = self._pattern_stem(jd)
+        if custom:
+            base = self.dir / f"{custom}.xlsx"
+        elif mode == "monthly":
+            base = self.dir / f"{name}_{jd.strftime('%Y-%m')}.xlsx"
+        elif mode == "daily":
+            base = self.dir / f"{name}_{jd.strftime('%Y-%m-%d')}.xlsx"
+        else:
+            base = self.dir / f"{name}.xlsx"
+        if self._part > 1:
+            base = base.with_name(f"{base.stem}_p{self._part}{base.suffix}")
+        if mode == "single":
+            title = "data" if self._sheet_seq == 1 else f"data-{self._sheet_seq}"
+        else:
+            title = jd.strftime("%Y-%m-%d")
+            if self._sheet_seq > 1:
+                title = f"{title}-{self._sheet_seq}"
+        return base, safe_sheet_title(title)
+
+    def _open(self, path: Path, title: str) -> None:
+        if (
+            self._wb is not None
+            and self._path == path
+            and self._ws is not None
+            and self._ws.title == title
+        ):
+            return
+        self._save_close()
+        self.dir.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            try:
+                wb = load_workbook(path)
+            except PermissionError:
+                if close_excel_workbook(path):
+                    self._log(t("excel.closed_for_write", path=path))
+                wb = load_workbook(path)
+        else:
+            wb = Workbook()
+            wb.remove(wb.active)
+        ws = wb[title] if title in wb.sheetnames else wb.create_sheet(title)
+        self._wb, self._ws, self._path = wb, ws, path
+        self._sync_header()
+
+    def _sync_header(self) -> None:
+        ws = self._ws
+        existing: list[str] = []
+        if ws.max_row >= 1 and ws.max_column >= 1:
+            for col in range(1, ws.max_column + 1):
+                v = ws.cell(row=1, column=col).value
+                existing.append(str(v) if v is not None else "")
+        tags = [tag_header(tg) for tg in self.plc.tags]
+        meta = _meta_headers()
+        fresh = all(v == "" for v in existing)
+        if fresh:
+            header = [t("excel.date"), t("excel.time"), *tags, *meta]
+            for i, name in enumerate(header, start=1):
+                ws.cell(row=1, column=i, value=name)
+            self._tag_columns = list(tags)
+            self._meta_start = len(header) - len(meta) + 1
+            self._style_header()
+        else:
+            meta_idx = self._find_meta_start(existing)
+            if meta_idx is not None:
+                tag_cols = [h for h in existing[2:meta_idx] if h]
+                meta_col = meta_idx + 1
+                new_tags = [name for name in tags if name not in tag_cols]
+                if new_tags:
+                    ws.insert_cols(meta_col, len(new_tags))
+                    for i, name in enumerate(new_tags):
+                        ws.cell(row=1, column=meta_col + i, value=name)
+                    meta_col += len(new_tags)
+                    tag_cols.extend(new_tags)
+                for i, name in enumerate(meta):
+                    ws.cell(row=1, column=meta_col + i, value=name)
+                self._tag_columns = tag_cols
+                self._meta_start = meta_col
+                self._style_header()
+            else:
+                tag_cols = [h for h in existing[2:] if h]
+                new_tags = [name for name in tags if name not in tag_cols]
+                if new_tags:
+                    start = max(2, len(existing)) + 1
+                    for i, name in enumerate(new_tags, start=start):
+                        ws.cell(row=1, column=i, value=name)
+                    tag_cols.extend(new_tags)
+                meta_col = max(2, len(existing) + len(new_tags)) + 1
+                for i, name in enumerate(meta):
+                    ws.cell(row=1, column=meta_col + i, value=name)
+                self._tag_columns = tag_cols
+                self._meta_start = meta_col
+                self._style_header()
+        self._rows_in_sheet = max(0, ws.max_row - 1) if not fresh else 0
+
+    @staticmethod
+    def _find_meta_start(existing: list[str]) -> Optional[int]:
+        for i in range(2, len(existing) - 3):
+            block = existing[i : i + 4]
+            if len(set(block)) == 4 and all(h in _META_HEADERS for h in block):
+                return i
+        return None
+
+    def _style_header(self) -> None:
+        ws = self._ws
+        font = Font(bold=True, color="374151")
+        fill = PatternFill("solid", fgColor="F3F4F6")
+        last_col = self._meta_start + 3
+        for col in range(1, max(2, last_col) + 1):
+            c = ws.cell(row=1, column=col)
+            if c.value is None:
+                continue
+            c.font = font
+            c.fill = fill
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        ws.freeze_panes = "A2"
+        ws.column_dimensions["A"].width = 12
+        ws.column_dimensions["B"].width = 12
+        for i in range(3, self._meta_start):
+            ws.column_dimensions[get_column_letter(i)].width = 18
+        meta_widths = (22, 8, 11, 16)
+        for i, width in enumerate(meta_widths):
+            ws.column_dimensions[get_column_letter(self._meta_start + i)].width = width
+
+    def _append_row(
+        self,
+        jd: jdatetime.datetime,
+        when: datetime,
+        values: dict[str, Any],
+        quality: str,
+        note: str,
+    ) -> list[Any]:
+        date_str = jd.strftime("%Y-%m-%d")
+        time_str = jd.strftime("%H:%M:%S")
+        if self.plc.storage.timestamp_ms:
+            time_str += f".{jd.microsecond // 1000:03d}"
+        row = [date_str, time_str]
+        for header in self._tag_columns:
+            row.append(self._to_cell(self._lookup(values, header)))
+        while len(row) < self._meta_start - 1:
+            row.append(None)
+        row.extend([_utc_text(when), self._rows_in_sheet + 1, quality, note])
+        self._ws.append(row)
+        self._rows_in_sheet += 1
+        self._dirty = True
+        return row
+
+    def _lookup(self, values: dict[str, Any], header: str) -> Any:
+        for tag in self.plc.tags:
+            if tag_header(tag) == header:
+                return values.get(tag.name)
+        return values.get(header)
+
+    @staticmethod
+    def _to_cell(value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return round(value, 6)
+        if isinstance(value, (list, tuple, dict, set)):
+            return str(value)[:32000]
+        s = str(value)
+        if s.startswith("="):
+            s = "'" + s
+        return s[:32000]
+
+    def _maybe_flush(self) -> None:
+        if self._dirty and (time.monotonic() - self._last_save) >= self.flush_interval:
+            self._save()
+
+    def _write_file(self) -> None:
+        data = BytesIO()
+        self._wb.save(data)
+        tmp = Path(str(self._path) + ".tmp")
+        try:
+            tmp.write_bytes(data.getvalue())
+            os.replace(tmp, self._path)
+        except BaseException:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    def _save(self) -> None:
+        if not self._dirty or self._wb is None or self._path is None:
+            return
+        try:
+            try:
+                self._write_file()
+            except PermissionError:
+                if not close_excel_workbook(self._path):
+                    raise
+                self._log(t("excel.closed_for_write", path=self._path))
+                self._write_file()
+            self._dirty = False
+            self._last_save = time.monotonic()
+        except Exception as exc:  # noqa: BLE001
+            if _disk_full(exc):
+                self._log(t("storage.disk_full", path=self._path, exc=exc))
+            else:
+                self._log(t("storage.save_failed", path=self._path, exc=exc))
+            return
+        limit_mb = self.plc.storage.max_size_mb
+        try:
+            size_mb = self._path.stat().st_size / (1024 * 1024)
+        except OSError:
+            size_mb = 0
+        if limit_mb > 0 and size_mb >= limit_mb:
+            self._part += 1
+            self._sheet_seq = 1
+            self._need_new_sheet = False
+            self._wb = None
+            self._ws = None
+            self._path = None
+
+    def _save_close(self) -> None:
+        self._save()
+        self._wb = None
+        self._ws = None
+        self._path = None
+        self._tag_columns = []
+        self._rows_in_sheet = 0
+        self._dirty = False

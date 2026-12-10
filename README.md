@@ -1,0 +1,431 @@
+# PLC Logger
+
+**English** | [فارسی](#فارسی)
+
+A Windows desktop data logger for industrial PLCs. It samples data from Siemens S7-1200 / S7-300 (over OPC UA or the native S7 protocol) and any Modbus TCP device, and stores every sample in Excel with Jalali (Persian) timestamps plus UTC, data-quality flags, sequence numbers and gap markers. The UI is fully bilingual (English / Persian with RTL layout) and the same data can be mirrored to Google Sheets with an offline store-and-forward queue.
+
+> Built for factory benches and production lines where operators want a dependable Excel log without writing any code.
+
+---
+
+## Table of contents
+
+- [Features](#features)
+- [Supported connections](#supported-connections)
+- [How sampling works](#how-sampling-works)
+- [Data quality & timestamps](#data-quality--timestamps)
+- [Deadband (exception reporting)](#deadband-exception-reporting)
+- [Excel output](#excel-output)
+- [Google Sheets mirroring](#google-sheets-mirroring)
+- [Reports & history](#reports--history)
+- [Windows service & autostart](#windows-service--autostart)
+- [Installation](#installation)
+- [Configuration & data locations](#configuration--data-locations)
+- [Project structure](#project-structure)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
+
+---
+
+## Features
+
+- **Four connection types** — OPC UA (Siemens), direct S7 / Snap7 (Siemens), Modbus TCP, and a built-in simulator for offline testing.
+- **Multiple PLCs at once** — each PLC has its own connection, schedule, tags, triggers and storage folder; enable, start/stop, read-now, edit and delete from the list (also via right-click menu).
+- **Flexible scheduling** — seconds (down to 0.1 s, network permitting), minutes, hours, days, or monthly at a chosen Jalali day and time.
+- **Tag scaling** — per tag name, address, data type, unit, scale and offset (`value × scale + offset`).
+- **Rising-edge triggers** — one or more trigger bits (Bool) per PLC; sample only when a trigger fires (`ANY` / `ALL` modes).
+- **Per-tag deadband** — write a row only when values actually change by more than the configured amount.
+- **Industrial timestamps & quality** — Jalali local time, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration.
+- **Excel storage** — monthly / daily / single-file modes, sheet rotation by row count, file rotation by size, custom file-name patterns, atomic saves, safe handling of files opened in Excel.
+- **Google Sheets live mirroring** — posts rows to a Google Apps Script web app; a persistent JSONL outbox (50 MB cap) queues everything while offline and flushes automatically on reconnect or next startup.
+- **Communication history** — SQLite event log (info / warning / error) with filtering, per-PLC filters, and Excel report export.
+- **Persistent counters** — "samples today" (resets at midnight) and per-PLC error counts survive restarts.
+- **Bilingual Fluent-style UI** — English and Persian (RTL), light and dark themes, system tray, disconnect notifications.
+- **Operations** — optional Windows service mode, autostart with Windows, prevent-sleep option, and full configuration backup/restore as a `.zip`.
+
+## Supported connections
+
+| Type | Library | Typical target | Address format | Notes |
+|---|---|---|---|---|
+| OPC UA | `asyncua` | S7-1200 / S7-300 with OPC UA server | NodeId, e.g. `ns=3;s="DB1"."Temp"` | Security `None` or `Basic256Sha256`; username/password; client certificate generated automatically |
+| S7 direct | `python-snap7` | S7-1200 / S7-300 / S7-400 | `DB1.DBD0`, `DB1.DBX8.0`, `M10.0`, `I0.1`, `Q0.0` | Rack / slot configurable; DBs must be **non-optimized** in TIA Portal |
+| Modbus TCP | built-in client | Any Modbus TCP device | `HR:0`, `IR:10`, `C:5`, `DI:3`, bit suffix `HR:0.3`, or classic `40001 / 30001 / 10001 / 00001` | Unit ID and word order (`ABCD`, `BADC`, `CDAB`, `DCBA`) for 32-bit / float values |
+| Simulator | internal | — | — | Generates smooth sine-like values for demos and UI testing |
+
+Data types: `Bool`, `Byte`, `Int`, `Word`, `DInt`, `DWord`, `Real`.
+
+For OPC UA security, a self-signed client certificate is created in `%APPDATA%\PLCLogger\certs` (`client_cert.pem` / `client_key.pem`). Trust that certificate in the PLC before connecting with `Basic256Sha256`.
+
+## How sampling works
+
+1. The worker connects and then wakes up on the PLC's schedule.
+2. If the PLC has triggers, the trigger bits are read first. A sample is taken only on a rising edge (off → on), respecting `ANY` / `ALL`.
+3. All tags are read. Failed tag reads mark the sample as `Uncertain`; a failed connection marks the PLC as down and schedules a retry.
+4. Values are scaled, the deadband is evaluated (scheduled mode only), and the row is written to Excel and optionally pushed to Google Sheets.
+5. Any read failure that produces an exception is logged to the communication history and, if enabled, shown as a tray notification.
+
+`Read now` always writes one sample immediately, bypassing the schedule, triggers and deadband.
+
+## Data quality & timestamps
+
+Every data row contains:
+
+| Column | Example | Meaning |
+|---|---|---|
+| Date | `1405-09-18` | Jalali date (local, Asia/Tehran) |
+| Time | `13:42:05.123` | Local time; milliseconds if enabled |
+| *(tag columns)* | `Temp (°C)` | Engineering value after scale/offset |
+| UTC (ISO) | `2026-12-09T10:12:05.123Z` | Absolute timestamp, no ambiguity across time zones or DST |
+| Seq | `1842` | Row number inside the sheet (survives restarts) |
+| Quality | `Good` / `Uncertain` / `Gap` | OPC UA StatusCode severity or read/connection state |
+| Note | `gap 95s` | Gap duration on recovery rows |
+
+- **Good** — all tags read with a good status.
+- **Uncertain** — at least one tag read failed or returned a non-good OPC UA status; the rest of the row is still valid.
+- **Gap** — an explicit marker row written when the connection comes back: it records how long the PLC was unreachable, then normal logging continues. Because suppressed samples (deadband) have dedicated rows too, a gap row never hides missing data.
+
+Older Excel files are upgraded automatically on the next write: missing meta columns and new tags are appended in place, and existing rows are left untouched.
+
+## Deadband (exception reporting)
+
+Configured per tag, in engineering units:
+
+| Value | Behaviour |
+|---|---|
+| `0` | Write every sample (default, backwards compatible) |
+| `> 0` | Write only when `|value − last written value| ≥ deadband` |
+| `1` on a `Bool` tag | Write only when the bit changes state |
+
+A row is written if **any** tag passes. If nothing passes, the sample is skipped (no row). Small changes accumulate because comparison is against the last **written** value, not the previous poll.
+
+Priority: triggers override the deadband (a trigger edge always writes), and `Read now` always writes.
+
+## Excel output
+
+- Default folder: `<Data folder>\<PLC name>\`.
+- Default names (Jalali):
+  - `monthly` — `Line1_1405-09.xlsx` with one sheet per day (`1405-09-18`)
+  - `daily` — `Line1_1405-09-18.xlsx`
+  - `single` — `Line1.xlsx` with sheets `data`, `data-2`, … when rotating
+- Rotation: new sheet after **max rows**; new file part `_p2` after **max size MB**.
+- Custom name pattern with tokens: `{name}`, `{ym}` (1405-09), `{date}` (1405-09-18), `{year}`, `{month}`, `{day}` — e.g. `Line1_{date}_shiftA`.
+- Writes are buffered (flush interval, default 30 s), saved atomically via a temp file + rename.
+- If the workbook is open in Excel, rows stay in the pending queue and are written as soon as the file is released (with a single log warning instead of data loss).
+- The header is localized (English or Persian) and rewritten when the UI language changes; existing data columns are preserved.
+
+## Google Sheets mirroring
+
+Set a **Google Apps Script Web App URL** and a shared **token** per PLC. Every written row is posted in batches as JSON:
+
+```json
+{
+  "token": "my-secret",
+  "file": "Line1_1405-09.xlsx",
+  "sheet": "1405-09-18",
+  "headers": ["Date", "Time", "Temp (°C)", "UTC (ISO)", "Seq", "Quality", "Note"],
+  "rows": [["1405-09-18", "13:42:05", 21.5, "2026-12-09T10:12:05.000Z", 1, "Good", ""]]
+}
+```
+
+Minimal Apps Script receiver (deploy as Web App, execute as yourself, access "Anyone"):
+
+```javascript
+const TOKEN = 'CHANGE_ME';
+const SPREADSHEET_ID = 'YOUR_SPREADSHEET_ID';
+
+function doPost(e) {
+  const body = JSON.parse(e.postData.contents);
+  if (body.token !== TOKEN) return ContentService.createTextOutput('forbidden');
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const name = String(body.sheet || 'data').substring(0, 31);
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    sh.appendRow(body.headers || []);
+    sh.setFrozenRows(1);
+  }
+  const rows = body.rows || [];
+  if (rows.length) {
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  }
+  return ContentService.createTextOutput('ok');
+}
+```
+
+Reliability:
+
+- Rows that fail to upload are appended to `gsheet_outbox.jsonl` inside the PLC folder.
+- The outbox is retried every 20 s and at application startup; it is flushed automatically when Google is reachable again.
+- Cap: 50 MB. When exceeded, the oldest half is dropped and a warning is logged.
+- A disk-full or write error is logged once (`storage.disk_full`) instead of silently dropping data.
+- The outbox contains only mirrored data rows — never the URL token or credentials.
+
+## Reports & history
+
+- Every connection event, tag error, gap, export, service action and Google Sheets state change is stored in a local SQLite database (`history.db`).
+- The *Reports & communication history* tab filters by PLC, level and date range, shows per-PLC summaries (errors, warnings, totals, last event) and exports everything to a styled Excel report with Jalali dates.
+- The history can be cleared from the UI; counters (samples today, error counts) are persisted separately in `stats.json`.
+
+## Windows service & autostart
+
+For unattended logging (no logged-in session), install the data engine as a Windows service:
+
+```bat
+python service.py install
+python service.py start
+python service.py status
+python service.py stop
+python service.py remove
+```
+
+- Requires **Administrator** and `pywin32` (installed with `requirements.txt` on Windows).
+- Service name: `PLCLoggerService`, display name: `PLC Logger`, automatic (delayed) start.
+- The service runs the same configuration (`config.json`) and uses the data folder of the user who installed it.
+- `python service.py run` runs the engine in the console for debugging.
+
+Autostart (per user, minimized to tray) is available in the app settings and uses the Windows registry.
+
+## Installation
+
+Requirements: Windows 10/11, Python 3.10+ (tested with 3.15).
+
+```bat
+git clone https://github.com/mojtaba-prj/PLC-Logger.git
+cd PLC-Logger
+python -m pip install -r requirements.txt
+python main.py
+```
+
+or double-click `run.bat` (uses `pythonw` to start without a console window).
+
+Useful flags:
+
+```bat
+python main.py --minimized   :: start in the system tray
+python main.py --smoke       :: build the UI and exit (quick check)
+```
+
+First launch creates a simulator PLC so you can see data flowing immediately.
+
+## Configuration & data locations
+
+| Item | Path |
+|---|---|
+| Settings, PLCs, credentials | `%APPDATA%\PLCLogger\config.json` |
+| Persistent counters | `%APPDATA%\PLCLogger\stats.json` |
+| Communication history | `%APPDATA%\PLCLogger\history.db` |
+| OPC UA client certificate | `%APPDATA%\PLCLogger\certs\` |
+| Default data folder | `Documents\PLC_Log_Data\<PLC name>\` |
+| Google Sheets outbox | `<PLC folder>\gsheet_outbox.jsonl` |
+
+**Security note:** OPC UA usernames/passwords and the Google Sheets token are stored in `config.json` in plain text on the local machine (they are never part of this repository). Protect your Windows account, or use OPC UA security + per-PLC tokens and rotate them if the machine is shared. Settings backup (`.zip`) also contains these values — treat backups as confidential.
+
+## Project structure
+
+```
+main.py                  GUI entry point (tray, themes, i18n)
+service.py               Windows service control (install/start/stop/…)
+run.bat                  Launch without console
+app/
+  models.py              PLC / tag / schedule / storage models
+  store.py               Config, runtime counters, backup/restore
+  worker.py              Sampling engine (OPC UA, S7, Modbus, simulator)
+  excel_writer.py        Excel writer, rotation, meta columns, upgrades
+  gsheet.py              Google Sheets sync + persistent outbox
+  history_db.py          SQLite event log
+  reports.py             Excel report export
+  modbus.py              Modbus TCP client and address parser
+  certs.py               Self-signed OPC UA client certificate
+  autostart.py           Registry autostart
+  power.py               Prevent-sleep helper
+  service.py             Headless engine used by the Windows service
+  winservice.py          pywin32 service wrapper
+  i18n.py                English / Persian strings
+  ui/                    Main window, dialogs, guide, themes
+```
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| OPC UA: certificate rejected | Enable OPC UA server in TIA Portal, trust `client_cert.pem` on the PLC, then reconnect |
+| S7: `optimized block access` error | Disable *Optimized block access* for the DB in TIA Portal, or use OPC UA |
+| S7-300 cannot be reached | Check rack/slot (typ. 0/2), port 102 and PG/OP access |
+| Modbus: illegal data address | Verify area and offset; some devices use 0-based offsets |
+| Rows not written, Excel file open | Close the workbook; pending rows are written automatically afterwards |
+| Google Sheets returns `forbidden` | Token mismatch between app and Apps Script; redeploy the web app |
+| Interval below 1 s unstable | Network/Python scheduling limits — raise the interval or use a faster PLC cycle |
+| Persian text shows as squares in screenshots | Rendering-only issue in offscreen captures; the real UI uses system fonts |
+
+## License
+
+MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
+
+---
+
+<div dir="rtl" align="right">
+
+# PLC Logger — دیتالاگر صنعتی پی‌ال‌سی
+
+یک برنامهٔ ویندوزی برای ثبت داده‌های صنعتی از PLCهای زیمنس (S7-1200 و S7-300) از طریق OPC UA یا پروتکل مستقیم S7، و هر دستگاه Modbus TCP. هر نمونه در فایل اکسل با تاریخ شمسی و UTC، کیفیت داده، شمارهٔ ترتیب و علامت‌گذاری قطعی ذخیره می‌شود. رابط کاربری کاملاً دوزبانه (انگلیسی/فارسی با چیدمان راست‌به‌چپ) است و همان داده‌ها می‌توانند با صف آفلاین پایدار به Google Sheets هم منتقل شوند.
+
+## امکانات
+
+- **چهار نوع اتصال:** OPC UA زیمنس، S7 مستقیم (Snap7)، Modbus TCP و شبیه‌ساز داخلی برای تست بدون سخت‌افزار.
+- **چند PLC هم‌زمان:** هر PLC اتصال، زمان‌بندی، تگ‌ها، تریگرها و پوشهٔ ذخیرهٔ مستقل دارد؛ شروع/توقف، خواندن فوری، ویرایش و حذف (هم از منوی راست‌کلیک).
+- **زمان‌بندی انعطاف‌پذیر:** ثانیه (تا ۰٫۱ ثانیه بسته به شبکه)، دقیقه، ساعت، روز، یا ماهانه در روز و ساعت مشخص شمسی.
+- **مقیاس‌گذاری تگ:** نام، آدرس، نوع داده، واحد، ضریب و آفست (`مقدار × ضریب + آفست`).
+- **تریگر لبهٔ بالا رونده:** یک یا چند بیت Bool؛ نمونه فقط با فعال‌شدن تریگر ثبت می‌شود (حالت ANY / ALL).
+- **Deadband برای هر تگ:** ردیف فقط وقتی نوشته می‌شود که مقدار به‌اندازهٔ کافی تغییر کرده باشد.
+- **زمان استاندارد و کیفیت داده:** زمان محلی شمسی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی.
+- **ذخیره در اکسل:** حالت ماهانه/روزانه/تک‌فایل، چرخش شیت بر اساس تعداد ردیف، چرخش فایل بر اساس حجم، الگوی نام دلخواه، ذخیرهٔ اتمیک و رفتار امن وقتی فایل در Excel باز است.
+- **آینهٔ Google Sheets:** ارسال ردیف‌ها به Web App گوگل؛ صف پایدار JSONL (سقف ۵۰ مگابایت) هنگام قطعی اینترنت و تخلیهٔ خودکار پس از اتصال یا در شروع بعدی.
+- **تاریخچهٔ ارتباطات:** پایگاه SQLite با فیلتر PLC/سطح/بازهٔ زمانی و خروجی گزارش اکسل.
+- **شمارنده‌های ماندگار:** «نمونه‌های امروز» (ریست روزانه) و تعداد خطای هر PLC پس از بستن برنامه حفظ می‌شوند.
+- **رابط دوزبانه:** انگلیسی/فارسی راست‌به‌چپ، تم روشن و تاریک، سینی سیستم و اعلان قطعی.
+- **قابلیت‌های عملیاتی:** اجرا به‌صورت سرویس ویندوز، اجرا هنگام بالا آمدن ویندوز، جلوگیری از خواب سیستم و پشتیبان‌گیری/بازیابی کامل تنظیمات.
+
+## اتصال‌های پشتیبانی‌شده
+
+| نوع | کتابخانه | آدرس‌دهی | نکته |
+|---|---|---|---|
+| OPC UA | `asyncua` | NodeId مثل `ns=3;s="DB1"."Temp"` | امنیت None یا Basic256Sha256 با یوزر/پس و گواهی خودامضا |
+| S7 مستقیم | `python-snap7` | `DB1.DBD0`، `DB1.DBX8.0`، `M10.0`، `I0.1`، `Q0.0` | بلاک‌های DB باید در TIA Portal غیر Optimized باشند |
+| Modbus TCP | کلاینت داخلی | `HR:0`، `IR:10`، `C:5`، `DI:3`، بیت `HR:0.3` یا `40001/30001/10001/00001` | Unit ID و ترتیب کلمات ABCD/BADC/CDAB/DCBA |
+| شبیه‌ساز | داخلی | — | تولید مقادیر شبیه‌سازی‌شده برای دمو و تست |
+
+انواع داده: `Bool`، `Byte`، `Int`، `Word`، `DInt`، `DWord`، `Real`.
+
+برای OPC UA امن، گواهی خودامضای کلاینت در `%APPDATA%\PLCLogger\certs` ساخته می‌شود؛ آن را در PLC مورد اعتماد قرار دهید.
+
+## نحوهٔ نمونه‌برداری
+
+1. اتصال برقرار و سپس طبق زمان‌بندی PLC بیدار می‌شود.
+2. اگر تریگر تعریف شده باشد، ابتدا بیت‌ها خوانده می‌شوند و فقط با لبهٔ بالا رونده (خاموش→روشن) نمونه ثبت می‌شود.
+3. همهٔ تگ‌ها خوانده می‌شوند؛ خطای خواندن تگ کیفیت را `Uncertain` و خطای اتصال PLC را «قطع» می‌کند و تلاش مجدد زمان‌بندی می‌شود.
+4. مقدارها مقیاس‌گذاری، Deadband بررسی و ردیف در اکسل (و در صورت تنظیم، Google Sheets) نوشته می‌شود.
+5. خطاها در تاریخچهٔ ارتباطات ثبت و در صورت فعال بودن به‌صورت اعلان سیستم نشان داده می‌شوند.
+
+دکمهٔ **خواندن فوری** همیشه یک نمونهٔ فوری می‌نویسد و زمان‌بندی، تریگر و Deadband را نادیده می‌گیرد.
+
+## کیفیت داده و زمان
+
+- **تاریخ/ساعت شمسی:** زمان محلی تهران، با میلی‌ثانیه در صورت فعال بودن گزینه.
+- **UTC (ISO):** مثل `2026-12-09T10:12:05.123Z`؛ بدون ابهام بین مناطق زمانی و تغییر ساعت.
+- **Seq:** شمارهٔ ردیف داخل شیت (پس از ری‌استارت هم ادامه می‌یابد).
+- **Quality:** `Good` (همه‌چیز سالم)، `Uncertain` (خطای خواندن یک یا چند تگ)، `Gap` (ردیف نشانگر قطعی).
+- **Note:** در ردیف Gap مدت قطعی نوشته می‌شود (مثل `gap 95s`).
+
+ردیف Gap هنگام بازگشت ارتباط نوشته می‌شود تا هیچ بازهٔ گم‌شده‌ای در لاگ پنهان نماند. فایل‌های اکسل قدیمی هنگام نوشتن بعدی به‌طور خودکار ارتقا می‌یابند: ستون‌های جدید و تگ‌های تازه در جای مناسب اضافه می‌شوند و ردیف‌های قبلی دست نمی‌خورند.
+
+## Deadband (ثبت استثنا)
+
+برای هر تگ بر حسب واحد مهندسی:
+
+| مقدار | رفتار |
+|---|---|
+| `0` | هر نمونه نوشته می‌شود (پیش‌فرض) |
+| `> 0` | فقط وقتی `|مقدار − آخرین مقدار نوشته‌شده| ≥ Deadband` |
+| `1` روی تگ Bool | فقط با تغییر وضعیت بیت |
+
+اگر حداقل یک تگ شرط را رد کند، ردیف نوشته می‌شود؛ در غیر این صورت نمونه حذف می‌شود. چون مقایسه با آخرین مقدار **نوشته‌شده** است، تغییرهای کوچک تجمیع می‌شوند.
+
+اولویت: تریگر بر Deadband مقدم است (لبهٔ تریگر همیشه می‌نویسد) و «خواندن فوری» همیشه می‌نویسد.
+
+## خروجی اکسل
+
+- پوشهٔ پیش‌فرض: `<پوشهٔ داده>\<نام PLC>\`.
+- نام‌گذاری پیش‌فرض (شمسی): ماهانه → `Line1_1405-09.xlsx` با یک شیت برای هر روز (`1405-09-18`)؛ روزانه → `Line1_1405-09-18.xlsx`؛ تک‌فایل → `Line1.xlsx` با شیت‌های `data`، `data-2` و…
+- چرخش: شیت جدید پس از **حداکثر ردیف**؛ فایل جدید `_p2` پس از **حداکثر حجم**.
+- الگوی نام دلخواه با توکن‌های `{name}`، `{ym}`، `{date}`، `{year}`، `{month}`، `{day}`.
+- نوشتن با بافر (پیش‌فرض هر ۳۰ ثانیه) و ذخیرهٔ اتمیک؛ اگر فایل در Excel باز باشد، ردیف‌ها در صف می‌مانند و پس از بستن فایل نوشته می‌شوند (بدون از دست رفتن داده).
+- عنوان ستون‌ها با زبان رابط هماهنگ است و هنگام تغییر زبان بازنویسی می‌شود؛ داده‌های قبلی حفظ می‌شوند.
+
+## آینهٔ Google Sheets
+
+آدرس Web App متصل به Google Apps Script و یک توکن مشترک برای هر PLC تنظیم می‌شود. ردیف‌ها به‌صورت JSON دسته‌ای ارسال می‌شوند:
+
+```json
+{
+  "token": "my-secret",
+  "file": "Line1_1405-09.xlsx",
+  "sheet": "1405-09-18",
+  "headers": ["Date", "Time", "Temp (°C)", "UTC (ISO)", "Seq", "Quality", "Note"],
+  "rows": [["1405-09-18", "13:42:05", 21.5, "2026-12-09T10:12:05.000Z", 1, "Good", ""]]
+}
+```
+
+نمونهٔ اسکریپت گیرنده (Deploy as Web App، اجرا با حساب خودت، دسترسی Anyone) در بخش انگلیسی بالا آمده است.
+
+- ردیف‌های ارسال‌نشده در `gsheet_outbox.jsonl` داخل پوشهٔ همان PLC ذخیره می‌شوند.
+- تلاش مجدد هر ۲۰ ثانیه و در شروع برنامه؛ پس از برقراری دسترسی به گوگل، صف خودکار تخلیه می‌شود.
+- سقف ۵۰ مگابایت؛ در صورت عبور، قدیمی‌ترین نصف حذف و هشدار ثبت می‌شود.
+- خطای پر بودن دیسک یک بار در لاگ ثبت می‌شود (`storage.disk_full`).
+- صف فقط شامل ردیف‌های داده است و توکن یا رمز در آن ذخیره نمی‌شود.
+
+## گزارش و تاریخچه
+
+- هر رویداد اتصال، خطای تگ، Gap، خروجی گرفتن، عملیات سرویس و وضعیت Google Sheets در پایگاه SQLite محلی (`history.db`) ثبت می‌شود.
+- تب «گزارش و تاریخچه ارتباطات» فیلتر بر اساس PLC، سطح و بازهٔ زمانی، خلاصهٔ هر PLC (خطا، هشدار، تعداد، آخرین رویداد) و خروجی اکسل با تاریخ شمسی دارد.
+- تاریخچه از رابط کاربری قابل پاک‌سازی است؛ شمارنده‌ها جداگانه در `stats.json` نگهداری می‌شوند.
+
+## سرویس ویندوز و اجرای خودکار
+
+```bat
+python service.py install
+python service.py start
+python service.py status
+python service.py stop
+python service.py remove
+```
+
+- نیازمند دسترسی Administrator و `pywin32`.
+- نام سرویس `PLCLoggerService` با نمایش «PLC Logger» و شروع خودکار (تأخیری).
+- سرویس همان `config.json` را استفاده می‌کند و پوشهٔ داده متعلق به کاربر نصب‌کننده است.
+- `python service.py run` موتور را در کنسول برای عیب‌یابی اجرا می‌کند.
+
+اجرای خودکار هنگام بالا آمدن ویندوز (به‌صورت مینیمایز در سینی سیستم) از تنظیمات برنامه و از طریق رجیستری ویندوز فعال می‌شود.
+
+## نصب
+
+ویندوز ۱۰/۱۱ و پایتون ۳٫۱۰ به بالا (تست‌شده با ۳٫۱۵):
+
+```bat
+git clone https://github.com/mojtaba-prj/PLC-Logger.git
+cd PLC-Logger
+python -m pip install -r requirements.txt
+python main.py
+```
+
+یا فقط `run.bat` را اجرا کنید. در اولین اجرا یک PLC شبیه‌ساز ساخته می‌شود تا بلافاصله جریان داده را ببینید.
+
+## مسیر تنظیمات و داده‌ها
+
+| مورد | مسیر |
+|---|---|
+| تنظیمات، PLCها، اعتبارنامه‌ها | `%APPDATA%\PLCLogger\config.json` |
+| شمارنده‌های ماندگار | `%APPDATA%\PLCLogger\stats.json` |
+| تاریخچهٔ ارتباطات | `%APPDATA%\PLCLogger\history.db` |
+| گواهی OPC UA | `%APPDATA%\PLCLogger\certs\` |
+| پوشهٔ دادهٔ پیش‌فرض | `Documents\PLC_Log_Data\<نام PLC>\` |
+| صف Google Sheets | `<پوشهٔ PLC>\gsheet_outbox.jsonl` |
+
+**هشدار امنیتی:** نام کاربری/رمز OPC UA و توکن Google Sheets به‌صورت متن ساده در `config.json` روی همان رایانه ذخیره می‌شوند (هرگز در این مخزن قرار ندارند). از حساب ویندوز محافظت کنید و در محیط‌های اشتراکی توکن‌ها را دوره‌ای تغییر دهید. فایل پشتیبان `.zip` نیز شامل همین مقادیر است و باید محرمانه بماند.
+
+## عیب‌یابی
+
+| نشانه | راه‌حل |
+|---|---|
+| OPC UA: گواهی رد می‌شود | سرور OPC UA را در TIA فعال و `client_cert.pem` را در PLC مورد اعتماد کنید |
+| S7: خطای Optimized block | در TIA گزینهٔ Optimized block access بلاک DB را خاموش کنید یا از OPC UA استفاده کنید |
+| S7-300 متصل نمی‌شود | Rack/Slot (معمولاً 0/2)، پورت 102 و دسترسی PG/OP را بررسی کنید |
+| Modbus: illegal data address | ناحیه و آفست را بررسی کنید؛ بعضی دستگاه‌ها آفست صفرمبنا دارند |
+| ردیف نوشته نمی‌شود، فایل اکسل باز است | فایل را ببندید؛ ردیف‌های در صف خودکار نوشته می‌شوند |
+| Google Sheets خطای forbidden | توکن برنامه و اسکریپت یکسان نیست؛ Web App را دوباره Deploy کنید |
+| فاصلهٔ کمتر از ۱ ثانیه ناپایدار است | محدودیت زمان‌بندی شبکه/پایتون؛ فاصله را بیشتر کنید |
+
+## مجوز
+
+MIT © ۲۰۲۶ مجتبی حسینی — فایل [LICENSE](LICENSE).
+
+</div>
