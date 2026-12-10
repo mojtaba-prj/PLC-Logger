@@ -92,6 +92,13 @@ def decode_registers(regs: list[int], dtype: str, order: str = "ABCD") -> Any:
         return struct.unpack(">h", struct.pack(">H", int(regs[0]) & 0xFFFF))[0]
     if dtype == "Word":
         return int(regs[0]) & 0xFFFF
+    if dtype == "String":
+        raw = b"".join(struct.pack(">H", int(r) & 0xFFFF) for r in regs)
+        raw = raw.split(b"\x00", 1)[0]
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return raw.decode("latin-1")
     if len(regs) < 2:
         raise ModbusError("not enough registers for " + dtype)
     raw = _order_bytes(regs, order)
@@ -99,7 +106,9 @@ def decode_registers(regs: list[int], dtype: str, order: str = "ABCD") -> Any:
     return struct.unpack(fmt, raw)[0]
 
 
-def register_count(dtype: str) -> int:
+def register_count(dtype: str, length: int = 0) -> int:
+    if dtype == "String":
+        return max(1, min(125, (max(1, length) + 1) // 2))
     if dtype in ("Byte", "Int", "Word"):
         return 1
     return 2
@@ -226,6 +235,9 @@ def read_tag(client: ModbusTcpClient, tag, order: str = "ABCD") -> Any:
     bit = spec["bit"]
     dtype = tag.dtype
 
+    if dtype == "String" and (area not in ("HR", "IR") or bit is not None):
+        raise ModbusError(t("err.modbus_string_area", addr=tag.address))
+
     if area in ("C", "DI"):
         reader = client.read_coils if area == "C" else client.read_discrete_inputs
         return bool(reader(spec["offset"], 1)[0])
@@ -237,6 +249,15 @@ def read_tag(client: ModbusTcpClient, tag, order: str = "ABCD") -> Any:
             else client.read_input_registers(spec["offset"], 1)
         )
         return bool(int(regs[0]) & (1 << (bit or 0)))
+
+    if dtype == "String":
+        count = register_count(dtype, tag.length)
+        regs = (
+            client.read_holding_registers(spec["offset"], count)
+            if area == "HR"
+            else client.read_input_registers(spec["offset"], count)
+        )
+        return decode_registers(regs, dtype, order)
 
     count = register_count(dtype)
     regs = (

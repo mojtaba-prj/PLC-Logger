@@ -48,6 +48,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - **Multiple PLCs at once** — each PLC has its own connection, schedule, tags, triggers and storage folder; enable, start/stop, read-now, edit and delete from the list (also via right-click menu).
 - **Flexible scheduling** — seconds (down to 0.1 s, network permitting), minutes, hours, days, or monthly at a chosen day and time in the selected calendar.
 - **Tag scaling** — per tag name, address, data type, unit, scale and offset (`value × scale + offset`).
+- **String (text) tags** — read text values with a per-tag max length: OPC UA text nodes, Siemens String from byte addresses (`DBB`/`MB`/`IB`/`QB`) or UTF-8 text from Modbus `HR`/`IR` registers. Text is stored as-is in Excel and Google Sheets; a positive deadband writes only when the text changes.
 - **Rising-edge triggers** — one or more trigger bits (Bool) per PLC; sample only when a trigger fires (`ANY` / `ALL` modes).
 - **Per-tag deadband** — write a row only when values actually change by more than the configured amount.
 - **Industrial timestamps & quality** — local time in the selected calendar, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration.
@@ -68,7 +69,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 | Modbus TCP | built-in client | Any Modbus TCP device | `HR:0`, `IR:10`, `C:5`, `DI:3`, bit suffix `HR:0.3`, or classic `40001 / 30001 / 10001 / 00001` | Unit ID and word order (`ABCD`, `BADC`, `CDAB`, `DCBA`) for 32-bit / float values |
 | Simulator | internal | — | — | Generates smooth sine-like values for demos and UI testing |
 
-Data types: `Bool`, `Byte`, `Int`, `Word`, `DInt`, `DWord`, `Real`.
+Data types: `Bool`, `Byte`, `Int`, `Word`, `DInt`, `DWord`, `Real` and `String`. String tags read a Siemens String in S7 (byte address, max 254 chars), UTF-8 text from Modbus registers (`ceil(length/2)` registers) or any text node in OPC UA; scale and offset apply to numeric tags only.
 
 For OPC UA security, a self-signed client certificate is created in `%APPDATA%\PLCLogger\certs` (`client_cert.pem` / `client_key.pem`). Trust that certificate in the PLC before connecting with `Basic256Sha256`.
 
@@ -309,6 +310,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **چند PLC هم‌زمان:** هر PLC اتصال، زمان‌بندی، تگ‌ها، تریگرها و پوشهٔ ذخیرهٔ مستقل دارد؛ شروع/توقف، خواندن فوری، ویرایش و حذف (هم از منوی راست‌کلیک).
 - **زمان‌بندی انعطاف‌پذیر:** ثانیه (تا ۰٫۱ ثانیه بسته به شبکه)، دقیقه، ساعت، روز، یا ماهانه در روز و ساعت مشخص بر اساس تقویم انتخابی.
 - **مقیاس‌گذاری تگ:** نام، آدرس، نوع داده، واحد، ضریب و آفست (`مقدار × ضریب + آفست`).
+- **تگ متنی (String):** خواندن متن با حداکثر طول مشخص برای هر تگ: گرهٔ متنی OPC UA، رشتهٔ Siemens در آدرس بایتی (`DBB`/`MB`/`IB`/`QB`) یا متن UTF-8 از رجیسترهای `HR`/`IR` در Modbus. متن بدون تغییر در اکسل و Google Sheets ذخیره می‌شود و باند مردهٔ مثبت یعنی ثبت فقط هنگام تغییر متن.
 - **تریگر لبهٔ بالا رونده:** یک یا چند بیت Bool؛ نمونه فقط با فعال‌شدن تریگر ثبت می‌شود (حالت ANY / ALL).
 - **Deadband برای هر تگ:** ردیف فقط وقتی نوشته می‌شود که مقدار به‌اندازهٔ کافی تغییر کرده باشد.
 - **زمان استاندارد و کیفیت داده:** زمان محلی در تقویم انتخابی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی.
@@ -329,7 +331,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 | Modbus TCP | کلاینت داخلی | `HR:0`، `IR:10`، `C:5`، `DI:3`، بیت `HR:0.3` یا `40001/30001/10001/00001` | Unit ID و ترتیب کلمات ABCD/BADC/CDAB/DCBA |
 | شبیه‌ساز | داخلی | — | تولید مقادیر شبیه‌سازی‌شده برای دمو و تست |
 
-انواع داده: `Bool`، `Byte`، `Int`، `Word`، `DInt`، `DWord`، `Real`.
+انواع داده: `Bool`، `Byte`، `Int`، `Word`، `DInt`، `DWord`، `Real` و `String`. تگ String رشتهٔ Siemens را در S7 (آدرس بایتی، حداکثر ۲۵۴ کاراکتر)، متن UTF-8 را از رجیسترهای Modbus (`ceil(طول/۲)` رجیستر) یا هر گرهٔ متنی OPC UA می‌خواند؛ ضریب و آفست فقط برای تگ‌های عددی است.
 
 برای OPC UA امن، گواهی خودامضای کلاینت در `%APPDATA%\PLCLogger\certs` ساخته می‌شود؛ آن را در PLC مورد اعتماد قرار دهید.
 

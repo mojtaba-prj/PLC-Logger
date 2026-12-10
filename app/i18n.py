@@ -274,6 +274,7 @@ _STRINGS: dict[str, tuple[str, str]] = {
         'مثلاً DB1.DBD0 یا HR:0 یا ns=3;s="DB1".Temp',
     ),
     "tag.dtype": ("Data type:", "نوع داده:"),
+    "tag.length": ("String length (chars):", "طول رشته (کاراکتر):"),
     "tag.scale": ("Scale (×):", "ضریب مقیاس (×):"),
     "tag.offset": ("Offset (+):", "آفست (+):"),
     "tag.unit": ("Unit:", "واحد مهندسی:"),
@@ -284,12 +285,20 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "Deadband: 0 writes every scheduled sample; a positive value writes only when "
         "the value changes by at least this amount (engineering units; use 1 for Bool). "
         "A sample is written when any tag exceeds its deadband. Trigger bits take "
-        "precedence and ignore deadband.",
+        "precedence and ignore deadband. "
+        "String tags: OPC UA reads any text node; S7 uses a byte address such as "
+        "DB1.DBB10 and reads a Siemens String (length = max chars); Modbus reads "
+        "ceil(length/2) registers as UTF-8 text. For strings, a positive deadband "
+        "writes only when the text changes.",
         "مقدار ثبت‌شده = مقدار خام × ضریب + آفست (فقط تگ‌های عددی). "
         "باند مرده: مقدار ۰ یعنی ثبت در هر نمونه زمان‌بندی‌شده؛ مقدار مثبت فقط وقتی ثبت "
         "می‌کند که تغییر مقدار دست‌کم به این اندازه باشد (در واحد مهندسی؛ برای بولی ۱). "
         "اگر هر تگی از باند مرده خود عبور کند، یک نمونه ثبت می‌شود. تریگرها بر باند مرده "
-        "مقدم‌اند و آن را نادیده می‌گیرند.",
+        "مقدم‌اند و آن را نادیده می‌گیرند. "
+        "تگ String: در OPC UA هر گرهٔ متنی خوانده می‌شود؛ در S7 از آدرس بایتی مثل "
+        "DB1.DBB10 به‌صورت Siemens String خوانده می‌شود (طول = حداکثر کاراکتر)؛ در Modbus "
+        "به اندازهٔ ceil(طول/۲) رجیستر به‌صورت متن UTF-8 خوانده می‌شود. برای رشته، "
+        "باند مردهٔ مثبت یعنی ثبت فقط هنگام تغییر متن.",
     ),
     "tag.err_name": ("Enter a tag name.", "نام تگ را وارد کنید."),
     "tag.err_dup": ("Tag name is duplicated.", "نام تگ تکراری است."),
@@ -451,6 +460,14 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "err.ip": ("IP address is required.", "آدرس IP را وارد کنید."),
     "err.s7_addr": ("Invalid S7 address: {addr}", "آدرس S7 نامعتبر است: {addr}"),
     "err.s7_incomplete": ("Incomplete address: {addr}", "آدرس ناقص است: {addr}"),
+    "err.s7_string_addr": (
+        "String tags need a byte address such as DB1.DBB10 or MB10: {addr}",
+        "تگ String به آدرس بایتی مثل DB1.DBB10 یا MB10 نیاز دارد: {addr}",
+    ),
+    "err.modbus_string_area": (
+        "String tags need a register area (HR or IR) without a bit suffix: {addr}",
+        "تگ String به ناحیهٔ رجیستری (HR یا IR) بدون پسوند بیت نیاز دارد: {addr}",
+    ),
     "err.modbus_addr": (
         "Invalid Modbus address: {addr}",
         "آدرس Modbus نامعتبر است: {addr}",
@@ -674,6 +691,7 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "sample.temp": ("Temperature", "دما"),
     "sample.pressure": ("Pressure", "فشار"),
     "sample.status": ("Status", "وضعیت"),
+    "sample.mode": ("Mode", "حالت"),
 }
 
 

@@ -91,11 +91,19 @@ class TagDialog(QDialog):
         self.unit_edit = QLineEdit(tag.unit if tag else "")
         self.unit_edit.setPlaceholderText(t("tag.unit_ph"))
         self.unit_edit.setMaxLength(16)
+        self.length_spin = QSpinBox()
+        self.length_spin.setRange(1, 254)
+        self.length_spin.setValue(tag.length if tag else 16)
+        self.length_spin.setEnabled(self.dtype_combo.currentText() == "String")
+        self.dtype_combo.currentTextChanged.connect(
+            lambda text: self.length_spin.setEnabled(text == "String")
+        )
 
         form = QFormLayout()
         form.addRow(t("tag.name"), self.name_edit)
         form.addRow(t("tag.address"), self.addr_edit)
         form.addRow(t("tag.dtype"), self.dtype_combo)
+        form.addRow(t("tag.length"), self.length_spin)
         form.addRow(t("tag.scale"), self.scale_spin)
         form.addRow(t("tag.offset"), self.offset_spin)
         form.addRow(t("tag.deadband"), self.deadband_spin)
@@ -125,13 +133,14 @@ class TagDialog(QDialog):
             QMessageBox.warning(self, t("err.title"), t("tag.err_name"))
             return
         self._result = Tag(
-            name,
-            self.addr_edit.text().strip(),
-            self.dtype_combo.currentText(),
-            self.scale_spin.value(),
-            self.offset_spin.value(),
-            self.unit_edit.text().strip(),
-            self.deadband_spin.value(),
+            name=name,
+            address=self.addr_edit.text().strip(),
+            dtype=self.dtype_combo.currentText(),
+            scale=self.scale_spin.value(),
+            offset=self.offset_spin.value(),
+            unit=self.unit_edit.text().strip(),
+            deadband=self.deadband_spin.value(),
+            length=self.length_spin.value(),
         )
         super().accept()
 
@@ -696,7 +705,10 @@ class PlcDialog(QDialog):
                 scale_text = f"×{tag.scale:g} {tag.offset:+g}"
             self.tags_table.setItem(i, 0, QTableWidgetItem(tag.name))
             self.tags_table.setItem(i, 1, QTableWidgetItem(tag.address))
-            self.tags_table.setItem(i, 2, QTableWidgetItem(tag.dtype))
+            dtype_text = (
+                f"{tag.dtype} ({tag.length})" if tag.dtype == "String" else tag.dtype
+            )
+            self.tags_table.setItem(i, 2, QTableWidgetItem(dtype_text))
             self.tags_table.setItem(i, 3, QTableWidgetItem(tag.unit))
             self.tags_table.setItem(i, 4, QTableWidgetItem(scale_text))
             deadband_text = f"{tag.deadband:g}" if tag.deadband > 0 else ""

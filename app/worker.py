@@ -16,7 +16,16 @@ from PySide6.QtCore import QThread, Signal
 from .calendars import format_date, format_minute, normalize_calendar
 from .excel_writer import ExcelWriter
 from .i18n import t
-from .models import CONN_MODBUS, CONN_S7, CONN_SIM, PlcConfig, Tag, TEHRAN, now_tehran
+from .models import (
+    CONN_MODBUS,
+    CONN_S7,
+    CONN_SIM,
+    STRING_MAX_LEN,
+    PlcConfig,
+    Tag,
+    TEHRAN,
+    now_tehran,
+)
 from .modbus import ModbusTcpClient, read_tag
 
 _S7_DB_RE = re.compile(
@@ -84,6 +93,26 @@ def _opcua_good(code) -> bool:
         return int(code) < 0x40000000
     except (TypeError, ValueError):
         return True
+
+
+def _decode_text(raw: bytes) -> str:
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
+def _opcua_text(raw: Any) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, (bytes, bytearray)):
+        return _decode_text(bytes(raw)).rstrip("\x00")
+    text = getattr(raw, "Text", None)
+    if text is not None:
+        return str(text)
+    return str(raw)
 
 
 def parse_s7_address(address: str) -> dict:
@@ -253,7 +282,9 @@ class PlcWorker(QThread):
         except Exception as exc:  # noqa: BLE001
             self._log("error", "storage", t("log.storage_failed", exc=exc))
         date_text = format_date(when, self.calendar)
-        preview = ", ".join(f"{k}={v}" for k, v in list(values.items())[:3])
+        preview = ", ".join(
+            f"{k}={str(v)[:40]}" for k, v in list(values.items())[:3]
+        )
         self.sampleReady.emit(
             self.plc.id,
             date_text,
@@ -443,6 +474,8 @@ class PlcWorker(QThread):
                     raw = random.randint(0, 1000000)
                 elif dt == "Byte":
                     raw = random.randint(0, 255)
+                elif dt == "String":
+                    raw = ("RUN", "STOP", "FAULT")[int(elapsed // 7) % 3]
                 else:
                     raw = round(50 + 45 * math.sin(elapsed / 8.0), 3)
                 values[tag.name] = self.scale_value(tag, raw)
@@ -560,7 +593,9 @@ class PlcWorker(QThread):
         self._read_errors.clear()
         for tag in self.plc.tags:
             try:
-                raw = self._read_s7_tag(client, Areas, tag.address, tag.dtype)
+                raw = self._read_s7_tag(
+                    client, Areas, tag.address, tag.dtype, tag.length
+                )
                 values[tag.name] = self.scale_value(tag, raw)
             except Exception as exc:  # noqa: BLE001
                 failures += 1
@@ -577,15 +612,31 @@ class PlcWorker(QThread):
         return values
 
     @staticmethod
-    def _read_s7_tag(client, Areas, address: str, tag_dtype: str) -> Any:
+    def _s7_read_bytes(client, Areas, spec: dict, size: int):
+        if spec["area"] == "DB":
+            return client.db_read(spec["db"], spec["start"], size)
+        area = {"M": Areas.MK, "I": Areas.PE, "Q": Areas.PA}[spec["area"]]
+        return client.read_area(area, 0, spec["start"], size)
+
+    @staticmethod
+    def _read_s7_tag(
+        client, Areas, address: str, tag_dtype: str, length: int = 0
+    ) -> Any:
         spec = parse_s7_address(address)
+        if tag_dtype == "String":
+            if spec["kind"] != "B" or spec["bit"]:
+                raise ValueError(t("err.s7_string_addr", addr=address))
+            size = min(STRING_MAX_LEN, max(1, int(length) or 16)) + 2
+            raw = bytes(PlcWorker._s7_read_bytes(client, Areas, spec, size))
+            max_len = raw[0] if raw else 0
+            if len(raw) >= 2 and 0 < max_len <= STRING_MAX_LEN and raw[1] <= max_len:
+                payload = raw[2 : 2 + min(raw[1], size - 2)]
+            else:
+                payload = raw
+            return _decode_text(payload.split(b"\x00", 1)[0])
         dtype = _resolve_dtype(spec["kind"], tag_dtype)
         size = _SIZE[dtype]
-        if spec["area"] == "DB":
-            data = client.db_read(spec["db"], spec["start"], size)
-        else:
-            area = {"M": Areas.MK, "I": Areas.PE, "Q": Areas.PA}[spec["area"]]
-            data = client.read_area(area, 0, spec["start"], size)
+        data = PlcWorker._s7_read_bytes(client, Areas, spec, size)
         if dtype == "Bool":
             return bool(data[0] & (1 << spec["bit"]))
         if dtype == "Byte":
@@ -828,6 +879,8 @@ class PlcWorker(QThread):
                     self._read_errors.add(tag.name)
                 variant = getattr(data, "Value", None)
                 raw = variant.Value if variant is not None else None
+                if tag.dtype == "String":
+                    raw = _opcua_text(raw)
                 values[tag.name] = self.scale_value(tag, raw)
             except Exception as exc:  # noqa: BLE001
                 failures += 1
@@ -896,7 +949,9 @@ class PlcWorker(QThread):
                         (tg for tg in plc.tags if tg.address.strip()), None
                     )
                     if tag is not None:
-                        PlcWorker._read_s7_tag(client, Areas, tag.address, tag.dtype)
+                        PlcWorker._read_s7_tag(
+                            client, Areas, tag.address, tag.dtype, tag.length
+                        )
                     for trigger in plc.triggers:
                         PlcWorker._read_s7_tag(
                             client, Areas, trigger.address, "Bool"

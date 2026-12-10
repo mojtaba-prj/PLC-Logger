@@ -24,7 +24,8 @@ CONN_MODBUS = "modbus"
 CONN_SIM = "sim"
 
 S7_MODELS = ["S7-1200", "S7-300"]
-S7_DTYPES = ["Bool", "Byte", "Int", "Word", "DInt", "DWord", "Real"]
+S7_DTYPES = ["Bool", "Byte", "Int", "Word", "DInt", "DWord", "Real", "String"]
+STRING_MAX_LEN = 254
 MODBUS_ORDERS = ("ABCD", "BADC", "CDAB", "DCBA")
 SCHEDULE_MODES = ("seconds", "minutes", "hours", "days", "monthly")
 TRIGGER_MODES = ("any", "all")
@@ -155,6 +156,7 @@ class Tag:
     offset: float = 0.0
     unit: str = ""
     deadband: float = 0.0
+    length: int = 16
 
     def to_dict(self) -> dict:
         return {
@@ -165,6 +167,7 @@ class Tag:
             "offset": self.offset,
             "unit": self.unit,
             "deadband": self.deadband,
+            "length": self.length,
         }
 
     @classmethod
@@ -177,6 +180,7 @@ class Tag:
             offset=_float(d.get("offset"), 0.0),
             unit=str(d.get("unit") or ""),
             deadband=max(0.0, _float(d.get("deadband"), 0.0)),
+            length=min(STRING_MAX_LEN, max(1, _int(d.get("length"), 16))),
         )
 
 
@@ -378,6 +382,7 @@ class PlcConfig:
                 Tag(t("sample.temp"), "DB1.DBD0", "Real", unit="°C"),
                 Tag(t("sample.pressure"), "DB1.DBD4", "Real", unit="bar"),
                 Tag(t("sample.status"), "DB1.DBX8.0", "Bool"),
+                Tag(t("sample.mode"), "DB1.DBB10", "String", length=8),
             ],
         )
 

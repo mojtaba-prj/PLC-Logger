@@ -121,6 +121,8 @@ references <code>40001</code> / <code>30001</code> / <code>10001</code> /
 <code>HR:10.3</code>.</li>
 <li>Data types map as: Bool (bit/coil), Byte (0–255), Int (Int16), Word (UInt16),
 DInt (Int32), DWord (UInt32) and Real (Float32).</li>
+<li><b>String</b> tags read <code>ceil(length / 2)</code> registers as UTF-8 text
+(e.g. length 16 → 8 registers); a NUL byte ends the text. Use HR/IR without a bit suffix.</li>
 </ul>
 <div class="note">Modbus is read-only in this app (functions 1–4). Leave a small gap
 between tags of different devices; requests are sent per tag with a timeout per PLC.</div>
@@ -134,9 +136,13 @@ between tags of different devices; requests are sent per tag with a timeout per 
 <tr><td><code>MW20</code></td><td>Int / Word</td><td>Memory word 20</td></tr>
 <tr><td><code>M10.0</code></td><td>Bool</td><td>Memory bit 10.0</td></tr>
 <tr><td><code>I0.0</code> / <code>QW2</code></td><td>Bool / Word</td><td>Input / output area</td></tr>
+<tr><td><code>DB1.DBB10</code></td><td>String</td><td>Siemens String in DB1, byte 10 (tag max length)</td></tr>
 </table>
 <p>For OPC UA, the address is the NodeId, e.g.
 <code>ns=3;s="DB1".Temperature</code> or <code>ns=4;i=1234</code>.</p>
+<p><b>String tags:</b> OPC UA reads any text node (no length needed); S7 reads a Siemens
+String from a byte address (<code>DBB/MB/IB/QB</code>, max 254 chars); Modbus reads UTF-8
+text from HR/IR registers. Scale and offset apply to numeric tags only.</p>
 
 <h2>5. Scaling and units</h2>
 <p>Each tag can be converted to engineering units. The stored value is:</p>
@@ -181,7 +187,8 @@ trigger rises at that moment.</p>
 <p>Each tag has a <b>Deadband</b> value in the tag dialog. With 0 (default) every
 scheduled sample is written. With a positive value a sample is written only when at
 least one tag changes by its deadband or more (engineering units, after scaling). For
-Bool tags use 1 to record only on state changes. This keeps Excel files small for slow
+Bool tags use 1 to record only on state changes. For String tags a positive deadband
+writes only when the text changes. This keeps Excel files small for slow
 signals. <b>Read now</b> always writes a row. When trigger bits are configured they
 decide recording and the deadband is ignored.</p>
 
@@ -395,6 +402,9 @@ S7-300 ← Rack <code>0</code> و Slot <code>2</code>.</li>
 <li>برای یک بیت داخل رجیستر، با نوع Bool از پسوند بیت استفاده کنید؛ مثلاً <code>HR:10.3</code>.</li>
 <li>نگاشت انواع داده: Bool (بیت/کویل)، Byte (۰ تا ۲۵۵)، Int (Int16)، Word (UInt16)،
 DInt (Int32)، DWord (UInt32) و Real (Float32).</li>
+<li>تگ <b>String</b> به اندازهٔ <code>ceil(طول / ۲)</code> رجیستر را به‌صورت متن UTF-8
+می‌خواند (مثلاً طول ۱۶ ← ۸ رجیستر)؛ بایت NUL پایان متن است. از HR/IR بدون پسوند بیت
+استفاده کنید.</li>
 </ul>
 <div class="note">خواندن Modbus در این برنامه فقط‌خواندنی است (توابع ۱ تا ۴). هر تگ
 به‌صورت جداگانه با تایم‌اوت PLC خوانده می‌شود.</div>
@@ -408,9 +418,13 @@ DInt (Int32)، DWord (UInt32) و Real (Float32).</li>
 <tr><td><code>MW20</code></td><td>Int / Word</td><td>حافظه M، ورد ۲۰</td></tr>
 <tr><td><code>M10.0</code></td><td>Bool</td><td>بیت حافظه ۱۰.۰</td></tr>
 <tr><td><code>I0.0</code> / <code>QW2</code></td><td>Bool / Word</td><td>ناحیه ورودی / خروجی</td></tr>
+<tr><td><code>DB1.DBB10</code></td><td>String</td><td>رشتهٔ Siemens در DB1، بایت ۱۰ (حداکثر طول تگ)</td></tr>
 </table>
 <p>در OPC UA آدرس همان NodeId است؛ مثلاً
 <code dir="ltr">ns=3;s="DB1".Temperature</code> یا <code dir="ltr">ns=4;i=1234</code>.</p>
+<p><b>تگ String:</b> در OPC UA هر گرهٔ متنی خوانده می‌شود (بدون نیاز به طول)؛ در S7 رشتهٔ
+Siemens از آدرس بایتی (<code>DBB/MB/IB/QB</code>، حداکثر ۲۵۴ کاراکتر) خوانده می‌شود؛ در
+Modbus متن UTF-8 از رجیسترهای HR/IR خوانده می‌شود. ضریب و آفست فقط برای تگ‌های عددی است.</p>
 
 <h2>۵. مقیاس‌گذاری و واحد مهندسی</h2>
 <p>برای هر تگ می‌توانید ضریب، آفست و واحد تعریف کنید. مقدار ذخیره‌شده برابر است با:</p>
@@ -455,7 +469,8 @@ NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همچنان فو�
 <p>هر تگ در پنجره ویرایش، مقدار <b>باند مرده</b> دارد. مقدار ۰ (پیش‌فرض) یعنی ثبت در
 هر نمونه زمان‌بندی‌شده. با مقدار مثبت، سطر فقط وقتی نوشته می‌شود که دست‌کم یکی از
 تگ‌ها به اندازه باند مرده یا بیشتر تغییر کند (در واحد مهندسی و پس از مقیاس‌گذاری).
-برای تگ بولی مقدار ۱ بگذارید تا فقط با تغییر وضعیت ثبت شود. این کار حجم اکسل را برای
+برای تگ بولی مقدار ۱ بگذارید تا فقط با تغییر وضعیت ثبت شود. برای تگ String، باند مردهٔ
+مثبت یعنی ثبت فقط هنگام تغییر متن. این کار حجم اکسل را برای
 سیگنال‌های کند کم می‌کند. <b>خواندن فوری</b> همیشه یک سطر می‌نویسد. اگر بیت تریگر
 تعریف شده باشد، تریگر ملاک ثبت است و باند مرده نادیده گرفته می‌شود.</p>
 

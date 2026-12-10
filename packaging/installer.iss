@@ -3,7 +3,7 @@
 ;              ISCC packaging/installer.iss
 
 #define MyAppName "PLC Logger"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Mojtaba Hosseini"
 #define MyAppURL "https://github.com/mojtaba-prj/PLC-Logger"
 #define MyAppExeName "PLCLogger.exe"
@@ -29,7 +29,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.1.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
