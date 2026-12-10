@@ -10,6 +10,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 
 ## Table of contents
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Supported connections](#supported-connections)
 - [How sampling works](#how-sampling-works)
@@ -26,6 +27,20 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - [License](#license)
 
 ---
+
+## Screenshots
+
+### Main window
+
+![Main window — PLC list, statistics and live log](docs/screenshots/main-en.png)
+
+### Tags table
+
+![Tags table in the PLC editor](docs/screenshots/tags-en.png)
+
+### Communication history
+
+![Communication history with filters and level colors](docs/screenshots/history-en.png)
 
 ## Features
 
@@ -242,6 +257,7 @@ app/
   winservice.py          pywin32 service wrapper
   i18n.py                English / Persian strings
   ui/                    Main window, dialogs, guide, themes
+docs/screenshots/        UI screenshots used in this README
 ```
 
 ## Troubleshooting
@@ -269,7 +285,19 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 
 یک برنامهٔ ویندوزی برای ثبت داده‌های صنعتی از PLCهای زیمنس (S7-1200 و S7-300) از طریق OPC UA یا پروتکل مستقیم S7، و هر دستگاه Modbus TCP. هر نمونه در فایل اکسل با تاریخ شمسی و UTC، کیفیت داده، شمارهٔ ترتیب و علامت‌گذاری قطعی ذخیره می‌شود. رابط کاربری کاملاً دوزبانه (انگلیسی/فارسی با چیدمان راست‌به‌چپ) است و همان داده‌ها می‌توانند با صف آفلاین پایدار به Google Sheets هم منتقل شوند.
 
-## امکانات
+## تصاویر برنامه
+
+### صفحهٔ اصلی
+
+![صفحهٔ اصلی — فهرست PLC، آمار و لاگ زنده](docs/screenshots/main-fa.png)
+
+### جدول تگ‌ها
+
+![جدول تگ‌ها در ویرایشگر PLC](docs/screenshots/tags-fa.png)
+
+### تاریخچهٔ ارتباطات
+
+![تاریخچهٔ ارتباطات با فیلترها و رنگ‌بندی سطح](docs/screenshots/history-fa.png)
 
 - **چهار نوع اتصال:** OPC UA زیمنس، S7 مستقیم (Snap7)، Modbus TCP و شبیه‌ساز داخلی برای تست بدون سخت‌افزار.
 - **چند PLC هم‌زمان:** هر PLC اتصال، زمان‌بندی، تگ‌ها، تریگرها و پوشهٔ ذخیرهٔ مستقل دارد؛ شروع/توقف، خواندن فوری، ویرایش و حذف (هم از منوی راست‌کلیک).
