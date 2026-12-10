@@ -19,3 +19,8 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Packaging outputs
+build/
+dist/
+dist_installer/

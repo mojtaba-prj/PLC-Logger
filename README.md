@@ -198,12 +198,15 @@ python service.py remove
 - Service name: `PLCLoggerService`, display name: `PLC Logger`, automatic (delayed) start.
 - The service runs the same configuration (`config.json`) and uses the data folder of the user who installed it.
 - `python service.py run` runs the engine in the console for debugging.
+- The packaged installer ships the desktop app only; install from source to use service mode.
 
 Autostart (per user, minimized to tray) is available in the app settings and uses the Windows registry.
 
 ## Installation
 
-Requirements: Windows 10/11, Python 3.10+ (tested with 3.15).
+**Easy way (recommended):** download `PLCLogger-Setup-<version>.exe` from [Releases](https://github.com/mojtaba-prj/PLC-Logger/releases/latest) and run it. It installs per user (no administrator rights needed), adds a Start Menu shortcut and an optional desktop shortcut, and runs on Windows 10/11 x64. Settings and data stay in `%APPDATA%\PLCLogger` and `Documents\PLC_Log_Data`.
+
+**From source** (Python 3.10+, tested with 3.15):
 
 ```bat
 git clone https://github.com/mojtaba-prj/PLC-Logger.git
@@ -259,6 +262,7 @@ app/
   winservice.py          pywin32 service wrapper
   i18n.py                English / Persian strings
   ui/                    Main window, dialogs, guide, themes
+packaging/               PyInstaller spec, Inno Setup installer script, icon, version info
 docs/screenshots/        UI screenshots used in this README
 ```
 
@@ -414,12 +418,15 @@ python service.py remove
 - نام سرویس `PLCLoggerService` با نمایش «PLC Logger» و شروع خودکار (تأخیری).
 - سرویس همان `config.json` را استفاده می‌کند و پوشهٔ داده متعلق به کاربر نصب‌کننده است.
 - `python service.py run` موتور را در کنسول برای عیب‌یابی اجرا می‌کند.
+- نسخهٔ نصبی فقط برنامهٔ دسکتاپ را دارد؛ برای حالت سرویس، نصب از سورس لازم است.
 
 اجرای خودکار هنگام بالا آمدن ویندوز (به‌صورت مینیمایز در سینی سیستم) از تنظیمات برنامه و از طریق رجیستری ویندوز فعال می‌شود.
 
 ## نصب
 
-ویندوز ۱۰/۱۱ و پایتون ۳٫۱۰ به بالا (تست‌شده با ۳٫۱۵):
+**روش ساده (پیشنهادی):** فایل `PLCLogger-Setup-<version>.exe` را از [انتشارها](https://github.com/mojtaba-prj/PLC-Logger/releases/latest) دانلود و اجرا کنید. نصب در پوشهٔ کاربر انجام می‌شود (بدون نیاز به دسترسی مدیر)، میان‌بر منوی Start و به‌صورت اختیاری میان‌بر دسکتاپ ساخته می‌شود و روی ویندوز ۱۰/۱۱ ۶۴بیتی اجرا می‌شود. تنظیمات و داده‌ها در `%APPDATA%\PLCLogger` و `Documents\PLC_Log_Data` باقی می‌مانند.
+
+**از سورس** (پایتون ۳٫۱۰ به بالا، تست‌شده با ۳٫۱۵):
 
 ```bat
 git clone https://github.com/mojtaba-prj/PLC-Logger.git
