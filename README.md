@@ -1,4 +1,4 @@
-# PLC Logger
+# PLC Data Logger
 
 **English** | [فارسی](#فارسی)
 
