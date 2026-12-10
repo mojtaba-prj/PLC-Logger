@@ -971,6 +971,14 @@ class SettingsDialog(QDialog):
         )
         form.addRow(t("settings.language"), self.lang_combo)
 
+        self.cal_combo = QComboBox()
+        for key in ("jalali", "gregorian", "hijri"):
+            self.cal_combo.addItem(t(f"settings.cal_{key}"), key)
+        self.cal_combo.setCurrentIndex(
+            max(0, self.cal_combo.findData(self._settings.calendar))
+        )
+        form.addRow(t("settings.calendar"), self.cal_combo)
+
         self.theme_combo = QComboBox()
         self.theme_combo.addItem(t("settings.theme_light"), "light")
         self.theme_combo.addItem(t("settings.theme_dark"), "dark")
@@ -981,6 +989,7 @@ class SettingsDialog(QDialog):
 
         layout.addLayout(form)
         layout.addWidget(_hint_label(t("settings.language_hint")))
+        layout.addWidget(_hint_label(t("settings.calendar_hint")))
 
         self.autostart_check = QCheckBox(t("settings.autostart"))
         self.autostart_check.setChecked(self._settings.autostart)
@@ -1157,6 +1166,9 @@ class SettingsDialog(QDialog):
         self.root_edit.setText(settings.data_root)
         self.flush_spin.setValue(settings.flush_interval_s)
         self.lang_combo.setCurrentIndex(0 if settings.language != "fa" else 1)
+        self.cal_combo.setCurrentIndex(
+            max(0, self.cal_combo.findData(settings.calendar))
+        )
         self.theme_combo.setCurrentIndex(0 if settings.theme != "dark" else 1)
         self.autostart_check.setChecked(settings.autostart)
         self.autostart_min_check.setChecked(settings.autostart_minimized)
@@ -1186,6 +1198,7 @@ class SettingsDialog(QDialog):
             flush_interval_s=self.flush_spin.value(),
             language=self.lang_combo.currentData(),
             theme=self.theme_combo.currentData(),
+            calendar=self.cal_combo.currentData(),
             prevent_sleep=self.prevent_sleep_check.isChecked(),
             column_widths=self._settings.column_widths,
         )

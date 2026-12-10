@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
-import jdatetime
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
@@ -19,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..excel_writer import to_jalali
+from ..calendars import format_date, format_datetime, parse_date
 from ..i18n import t
 from ..models import TEHRAN, PlcConfig, category_label, level_label, now_tehran
 from ..reports import export_history
@@ -28,28 +27,27 @@ from .theme import level_colors
 _DEFAULT_WIDTHS = (150, 170, 90, 110, 520)
 
 
-def _parse_jalali(text: str, end_of_day: bool = False) -> str | None:
+def _parse_filter(text: str, calendar: str, end_of_day: bool = False) -> str | None:
     text = text.strip()
     if not text:
         return None
     try:
-        jd = jdatetime.datetime.strptime(text, "%Y-%m-%d")
+        day = parse_date(text, calendar)
     except ValueError:
         raise ValueError(t("hist.bad_date"))
-    g = jd.togregorian()
     if end_of_day:
-        g = g.replace(hour=23, minute=59, second=59)
+        dt = datetime.combine(day, time(23, 59, 59))
     else:
-        g = g.replace(hour=0, minute=0, second=0)
-    return g.replace(tzinfo=TEHRAN).isoformat(timespec="seconds")
+        dt = datetime.combine(day, time(0, 0, 0))
+    return dt.replace(tzinfo=TEHRAN).isoformat(timespec="seconds")
 
 
-def _fmt_ts(ts: str) -> str:
+def _fmt_ts(ts: str, calendar: str) -> str:
     try:
         dt = datetime.fromisoformat(ts)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=TEHRAN)
-        return to_jalali(dt).strftime("%Y-%m-%d %H:%M:%S")
+        return format_datetime(dt, calendar)
     except (TypeError, ValueError):
         return str(ts)
 
@@ -150,11 +148,20 @@ class HistoryTab(QWidget):
             pass
 
     def _set_default_range(self) -> None:
+        calendar = self._calendar()
         now = now_tehran()
-        start = to_jalali(now - timedelta(days=7)).strftime("%Y-%m-%d")
-        end = to_jalali(now).strftime("%Y-%m-%d")
+        start = format_date(now - timedelta(days=7), calendar)
+        end = format_date(now, calendar)
         self.from_edit.setText(start)
         self.to_edit.setText(end)
+
+    def reset_filters(self) -> None:
+        self._set_default_range()
+
+    def _calendar(self) -> str:
+        if self.store is None:
+            return "jalali"
+        return self.store.settings.calendar
 
     def set_plcs(self, plcs: list[PlcConfig]) -> None:
         current = self.plc_combo.currentData()
@@ -168,10 +175,11 @@ class HistoryTab(QWidget):
         self.plc_combo.blockSignals(False)
 
     def _filters(self) -> tuple[str | None, str | None, str | None]:
+        calendar = self._calendar()
         return (
             self.plc_combo.currentData(),
-            _parse_jalali(self.from_edit.text()),
-            _parse_jalali(self.to_edit.text(), end_of_day=True),
+            _parse_filter(self.from_edit.text(), calendar),
+            _parse_filter(self.to_edit.text(), calendar, end_of_day=True),
         )
 
     def refresh(self) -> None:
@@ -184,9 +192,10 @@ class HistoryTab(QWidget):
         self._summary = self.db.summary(plc_id, ts_from, ts_to)
         self.table.setRowCount(len(self._rows))
         colors = level_colors()
+        calendar = self._calendar()
         for row, (ts, plc_name, level, category, message) in enumerate(self._rows):
             items = [
-                QTableWidgetItem(_fmt_ts(ts)),
+                QTableWidgetItem(_fmt_ts(ts, calendar)),
                 QTableWidgetItem(plc_name or "—"),
                 QTableWidgetItem(level_label(level)),
                 QTableWidgetItem(category_label(category)),
@@ -226,7 +235,8 @@ class HistoryTab(QWidget):
             QMessageBox.information(self, t("btn.export"), t("hist.empty"))
             return
         default_name = t(
-            "hist.default_name", date=to_jalali(now_tehran()).strftime("%Y-%m-%d")
+            "hist.default_name",
+            date=format_date(now_tehran(), self._calendar()),
         )
         path, _ = QFileDialog.getSaveFileName(
             self, t("hist.save_title"), default_name, "Excel (*.xlsx)"
@@ -234,7 +244,9 @@ class HistoryTab(QWidget):
         if not path:
             return
         try:
-            export_history(path, self._rows, self._summary)
+            export_history(
+                path, self._rows, self._summary, calendar=self._calendar()
+            )
         except OSError as exc:
             QMessageBox.critical(self, t("err.title"), t("hist.save_fail", exc=exc))
             return

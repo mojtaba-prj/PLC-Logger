@@ -9,11 +9,11 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import jdatetime
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from .calendars import date_parts, format_date, normalize_calendar
 from .excel_util import close_excel_workbook
 from .gsheet import GoogleSheetSync
 from .i18n import t, variants
@@ -51,16 +51,12 @@ def safe_sheet_title(title: str) -> str:
     return _INVALID_SHEET.sub("-", title).strip()[:31] or "data"
 
 
-def to_jalali(dt: datetime) -> jdatetime.datetime:
-    return jdatetime.datetime.fromgregorian(datetime=dt.astimezone(TEHRAN))
-
-
 def tag_header(tag) -> str:
     return f"{tag.name} ({tag.unit})" if tag.unit else tag.name
 
 
 class ExcelWriter:
-    """Stores samples in Excel with Jalali dates; one writer per PLC.
+    """Stores samples in Excel with dates in the selected calendar.
 
     Modes: monthly (daily sheets) / daily / single rotating file.
     Sheets rotate on max_rows, files rotate on max_size_mb.
@@ -72,9 +68,11 @@ class ExcelWriter:
         root: str,
         flush_interval: float = 30.0,
         on_log: Optional[Callable[[str], None]] = None,
+        calendar: str = "jalali",
     ) -> None:
         self.plc = plc
         self.root = Path(root)
+        self.calendar = normalize_calendar(calendar)
         base_dir = Path(plc.storage.folder) if plc.storage.folder else self.root
         self.dir = base_dir / safe_filename(plc.name)
         self.flush_interval = max(5.0, flush_interval)
@@ -131,9 +129,9 @@ class ExcelWriter:
     def _write_sample(
         self, when: datetime, values: dict[str, Any], quality: str, note: str
     ) -> None:
-        jd = to_jalali(when)
-        month = jd.strftime("%Y-%m")
-        day = jd.strftime("%Y-%m-%d")
+        year, month_no, day_no = date_parts(when, self.calendar)
+        month = f"{year:04d}-{month_no:02d}"
+        day = f"{year:04d}-{month_no:02d}-{day_no:02d}"
         if month != self._month_key:
             self._save_close()
             self._month_key = month
@@ -148,9 +146,9 @@ class ExcelWriter:
             self._sheet_seq += 1
             self._need_new_sheet = False
 
-        path, title = self._target(jd)
+        path, title = self._target(when)
         self._open(path, title)
-        row = self._append_row(jd, when, values, quality, note)
+        row = self._append_row(when, values, quality, note)
         if self._gsync is not None:
             self._gsync.push(
                 {
@@ -199,17 +197,18 @@ class ExcelWriter:
             self._gsync.close()
 
     # ----------------------------------------------------------------- private
-    def _pattern_stem(self, jd: jdatetime.datetime) -> str:
+    def _pattern_stem(self, when: datetime) -> str:
         pattern = self.plc.storage.file_pattern.strip()
         if not pattern:
             return ""
+        year, month, day = date_parts(when, self.calendar)
         mapping = {
             "name": self.plc.name,
-            "ym": jd.strftime("%Y-%m"),
-            "date": jd.strftime("%Y-%m-%d"),
-            "year": jd.strftime("%Y"),
-            "month": jd.strftime("%m"),
-            "day": jd.strftime("%d"),
+            "ym": f"{year:04d}-{month:02d}",
+            "date": f"{year:04d}-{month:02d}-{day:02d}",
+            "year": f"{year:04d}",
+            "month": f"{month:02d}",
+            "day": f"{day:02d}",
         }
 
         def replace(match: re.Match) -> str:
@@ -220,16 +219,19 @@ class ExcelWriter:
             stem = stem[:-5]
         return safe_filename(stem)
 
-    def _target(self, jd: jdatetime.datetime) -> tuple[Path, str]:
+    def _target(self, when: datetime) -> tuple[Path, str]:
         mode = self.plc.storage.mode
         name = safe_filename(self.plc.name)
-        custom = self._pattern_stem(jd)
+        custom = self._pattern_stem(when)
+        year, month, day = date_parts(when, self.calendar)
+        ym = f"{year:04d}-{month:02d}"
+        date_text = f"{ym}-{day:02d}"
         if custom:
             base = self.dir / f"{custom}.xlsx"
         elif mode == "monthly":
-            base = self.dir / f"{name}_{jd.strftime('%Y-%m')}.xlsx"
+            base = self.dir / f"{name}_{ym}.xlsx"
         elif mode == "daily":
-            base = self.dir / f"{name}_{jd.strftime('%Y-%m-%d')}.xlsx"
+            base = self.dir / f"{name}_{date_text}.xlsx"
         else:
             base = self.dir / f"{name}.xlsx"
         if self._part > 1:
@@ -237,7 +239,7 @@ class ExcelWriter:
         if mode == "single":
             title = "data" if self._sheet_seq == 1 else f"data-{self._sheet_seq}"
         else:
-            title = jd.strftime("%Y-%m-%d")
+            title = date_text
             if self._sheet_seq > 1:
                 title = f"{title}-{self._sheet_seq}"
         return base, safe_sheet_title(title)
@@ -347,16 +349,16 @@ class ExcelWriter:
 
     def _append_row(
         self,
-        jd: jdatetime.datetime,
         when: datetime,
         values: dict[str, Any],
         quality: str,
         note: str,
     ) -> list[Any]:
-        date_str = jd.strftime("%Y-%m-%d")
-        time_str = jd.strftime("%H:%M:%S")
+        local = when.astimezone(TEHRAN)
+        date_str = format_date(local, self.calendar)
+        time_str = local.strftime("%H:%M:%S")
         if self.plc.storage.timestamp_ms:
-            time_str += f".{jd.microsecond // 1000:03d}"
+            time_str += f".{local.microsecond // 1000:03d}"
         row = [date_str, time_str]
         for header in self._tag_columns:
             row.append(self._to_cell(self._lookup(values, header)))

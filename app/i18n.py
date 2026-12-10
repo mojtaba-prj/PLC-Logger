@@ -181,9 +181,10 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "sched.day": ("Day of month:", "روز ماه:"),
     "sched.time": ("Time:", "ساعت:"),
     "sched.note": (
-        "Monthly mode samples once a month on the chosen Jalali day. "
-        "If the month is shorter, its last day is used. Times are Tehran time.",
-        "حالت ماهانه یک بار در ماه، در روز شمسی انتخاب‌شده نمونه می‌گیرد. "
+        "Monthly mode samples once a month on the chosen day of the calendar "
+        "selected in Settings. If the month is shorter, its last day is used. "
+        "Times are Tehran time.",
+        "حالت ماهانه یک بار در ماه، در روز انتخاب‌شده از تقویمِ تنظیمات نمونه می‌گیرد. "
         "اگر ماه کوتاه‌تر باشد، آخرین روز ماه استفاده می‌شود. ساعت‌ها به وقت تهران است.",
     ),
     "sched.every_s": ("Every {v} s", "هر {v} ثانیه"),
@@ -475,6 +476,18 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "settings.theme": ("Theme:", "تم:"),
     "settings.theme_light": ("Light", "روشن"),
     "settings.theme_dark": ("Dark", "تاریک"),
+    "settings.calendar": ("Calendar:", "تقویم:"),
+    "settings.cal_jalali": ("Jalali (Shamsi)", "هجری شمسی"),
+    "settings.cal_gregorian": ("Gregorian (Miladi)", "میلادی"),
+    "settings.cal_hijri": ("Hijri (Qamari)", "هجری قمری"),
+    "settings.calendar_hint": (
+        "Applies to Excel dates, file and sheet names, history and reports; "
+        "UTC timestamps never change. Hijri (Qamari) is computed arithmetically "
+        "and may differ by a day from local moon sighting.",
+        "روی تاریخ اکسل، نام فایل و شیت، تاریخچه و گزارش‌ها اعمال می‌شود؛ "
+        "ستون UTC تغییر نمی‌کند. تاریخ هجری قمری محاسباتی است و ممکن است "
+        "یک روز با رؤیت محلی ماه اختلاف داشته باشد.",
+    ),
     "settings.autostart": (
         "Start automatically with Windows (in system tray)",
         "شروع خودکار برنامه با روشن شدن ویندوز (در سینی سیستم)",
@@ -562,11 +575,11 @@ _STRINGS: dict[str, tuple[str, str]] = {
     # -------------------------------------------------------------- history tab
     "hist.all": ("All PLCs", "همه PLC ها"),
     "hist.from_ph": (
-        "From date (Jalali), e.g. 1405-09-18",
-        "از تاریخ (شمسی) مثلاً 1405-09-18",
+        "From date (YYYY-MM-DD)",
+        "از تاریخ (YYYY-MM-DD)",
     ),
-    "hist.to_ph": ("To date (Jalali)", "تا تاریخ (شمسی)"),
-    "hist.col_time": ("Time (Jalali)", "زمان (شمسی)"),
+    "hist.to_ph": ("To date (YYYY-MM-DD)", "تا تاریخ (YYYY-MM-DD)"),
+    "hist.col_time": ("Time", "زمان"),
     "hist.col_plc": ("PLC", "PLC"),
     "hist.col_level": ("Level", "سطح"),
     "hist.col_cat": ("Category", "دسته"),
@@ -593,8 +606,8 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "پاک کردن تاریخچه ناموفق بود: {exc}",
     ),
     "hist.bad_date": (
-        "Date format must be like 1405-09-18.",
-        "قالب تاریخ باید مانند 1405-09-18 باشد.",
+        "Date format must be like YYYY-MM-DD in the selected calendar.",
+        "قالب تاریخ باید مانند YYYY-MM-DD و مطابق تقویم انتخاب‌شده باشد.",
     ),
     # ------------------------------------------------------- levels / categories
     "level.info": ("Info", "اطلاع"),
@@ -622,7 +635,7 @@ _STRINGS: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------------ report
     "report.events": ("Events", "رویدادها"),
     "report.summary": ("Summary", "خلاصه"),
-    "report.h_date": ("Date (Jalali)", "تاریخ (شمسی)"),
+    "report.h_date": ("Date", "تاریخ"),
     "report.h_time": ("Time", "ساعت"),
     "report.h_plc": ("PLC", "PLC"),
     "report.h_level": ("Level", "سطح"),

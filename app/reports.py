@@ -6,18 +6,18 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from .excel_writer import to_jalali
+from .calendars import format_date
 from .i18n import t
 from .models import TEHRAN, category_label, level_label
 
 
-def _fmt_ts(ts: str) -> tuple[str, str]:
+def _fmt_ts(ts: str, calendar: str) -> tuple[str, str]:
     try:
         dt = datetime.fromisoformat(ts)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=TEHRAN)
-        jd = to_jalali(dt)
-        return jd.strftime("%Y-%m-%d"), jd.strftime("%H:%M:%S")
+        local = dt.astimezone(TEHRAN)
+        return format_date(dt, calendar), local.strftime("%H:%M:%S")
     except (TypeError, ValueError):
         return str(ts), ""
 
@@ -38,6 +38,7 @@ def export_history(
     path: str | Path,
     rows: list[tuple],
     summary: list[tuple],
+    calendar: str = "jalali",
 ) -> None:
     """rows: (ts, plc_name, level, category, message)
     summary: (plc_name, errors, warnings, total, last_ts)
@@ -55,7 +56,7 @@ def export_history(
     ]
     ws.append(headers)
     for ts, plc_name, level, category, message in rows:
-        jdate, jtime = _fmt_ts(ts)
+        jdate, jtime = _fmt_ts(ts, calendar)
         ws.append(
             [
                 jdate,
@@ -79,7 +80,7 @@ def export_history(
         ]
     )
     for plc_name, errors, warnings, total, last_ts in summary:
-        jdate, jtime = _fmt_ts(last_ts or "")
+        jdate, jtime = _fmt_ts(last_ts or "", calendar)
         ws2.append(
             [plc_name or "—", errors, warnings, total, f"{jdate} {jtime}".strip()]
         )

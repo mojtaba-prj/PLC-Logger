@@ -67,7 +67,9 @@ def run_engine(stop_event: threading.Event) -> None:
     for plc in store.plcs:
         if not plc.enabled:
             continue
-        worker = PlcWorker(plc, data_root, flush)
+        worker = PlcWorker(
+            plc, data_root, flush, calendar=store.settings.calendar
+        )
         worker.eventLogged.connect(make_events(plc.name))
         worker.statusChanged.connect(
             lambda _pid, state, detail, name=plc.name: _append_log(

@@ -32,7 +32,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..autostart import set_autostart
-from ..excel_writer import safe_filename, to_jalali
+from ..calendars import format_date
+from ..excel_writer import safe_filename
 from ..history_db import HistoryDB
 from ..i18n import is_rtl, set_language, t
 from ..models import CONN_SIM, PlcConfig, conn_label, describe_schedule, now_tehran
@@ -383,7 +384,7 @@ class MainWindow(QMainWindow):
         self.stat_samples.setText(str(self._samples_today))
 
     def _check_day_rollover(self) -> None:
-        today = to_jalali(now_tehran()).strftime("%Y-%m-%d")
+        today = format_date(now_tehran(), self.store.settings.calendar)
         if today == self._samples_date:
             return
         self._samples_date = today
@@ -423,7 +424,10 @@ class MainWindow(QMainWindow):
         if plc.id in self.workers:
             return
         worker = PlcWorker(
-            plc, self._data_root(), float(self.store.settings.flush_interval_s)
+            plc,
+            self._data_root(),
+            float(self.store.settings.flush_interval_s),
+            calendar=self.store.settings.calendar,
         )
         worker.statusChanged.connect(self._on_status)
         worker.sampleReady.connect(self._on_sample)
@@ -703,7 +707,13 @@ class MainWindow(QMainWindow):
         if new_settings.language != old_settings.language:
             self._relaunch_window()
             return
-        if new_settings.data_root != old_settings.data_root:
+        calendar_changed = new_settings.calendar != old_settings.calendar
+        if calendar_changed:
+            self._samples_date = format_date(now_tehran(), new_settings.calendar)
+        if (
+            new_settings.data_root != old_settings.data_root
+            or calendar_changed
+        ):
             running = list(self.workers.keys())
             for pid in running:
                 self._stop_worker(pid, wait=True)
@@ -711,6 +721,9 @@ class MainWindow(QMainWindow):
                 plc = self.store.plc_by_id(pid)
                 if plc is not None:
                     self._start_worker(plc)
+        if calendar_changed:
+            self.history_tab.reset_filters()
+            self.history_tab.refresh()
         self.statusBar().showMessage(t("status.settings_saved"), 5000)
 
     def _relaunch_window(self) -> None:

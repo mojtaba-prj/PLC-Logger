@@ -11,8 +11,6 @@ try:
 except Exception:  # pragma: no cover
     TEHRAN = timezone(timedelta(hours=3, minutes=30))
 
-import jdatetime
-
 from .i18n import t
 
 
@@ -71,18 +69,6 @@ def _bool(v, default: bool) -> bool:
     return default
 
 
-def _jalali_month_length(year: int, month: int) -> int:
-    for day in range(31, 27, -1):
-        try:
-            g = jdatetime.date(year, month, day).togregorian()
-            back = jdatetime.date.fromgregorian(date=g)
-            if (back.year, back.month, back.day) == (year, month, day):
-                return day
-        except Exception:  # noqa: BLE001
-            continue
-    return 30
-
-
 @dataclass
 class Schedule:
     mode: str = "seconds"
@@ -95,11 +81,14 @@ class Schedule:
             return 0.0
         return max(0.1, self.value * _UNIT_SECONDS.get(self.mode, 1.0))
 
-    def next_delay(self, now: datetime | None = None) -> float:
+    def next_delay(
+        self, now: datetime | None = None, calendar: str = "jalali"
+    ) -> float:
         if self.mode != "monthly":
             return self.interval_seconds()
+        from . import calendars
+
         now = now or now_tehran()
-        jnow = jdatetime.datetime.fromgregorian(datetime=now)
         try:
             hh, mm = (int(part) for part in self.month_time.split(":"))
         except (TypeError, ValueError):
@@ -107,12 +96,17 @@ class Schedule:
         hh = min(23, max(0, hh))
         mm = min(59, max(0, mm))
         day = max(1, min(31, int(self.month_day)))
+        year, month, _ = calendars.date_parts(now, calendar)
         for add in range(3):
-            idx = jnow.month - 1 + add
-            jy = jnow.year + idx // 12
-            jm = idx % 12 + 1
-            cand_j = jdatetime.datetime(jy, jm, min(day, _jalali_month_length(jy, jm)), hh, mm)
-            cand = cand_j.togregorian().replace(tzinfo=TEHRAN)
+            target_year, target_month = calendars.add_months(year, month, add)
+            target_day = min(
+                day,
+                calendars.month_length(target_year, target_month, calendar),
+            )
+            g = calendars.date_from_parts(
+                target_year, target_month, target_day, calendar
+            )
+            cand = datetime(g.year, g.month, g.day, hh, mm, tzinfo=TEHRAN)
             delta = (cand - now).total_seconds()
             if delta > 0:
                 return max(1.0, delta)
@@ -397,6 +391,7 @@ class Settings:
     flush_interval_s: int = 30
     language: str = "en"
     theme: str = "light"
+    calendar: str = "jalali"
     prevent_sleep: bool = False
     column_widths: dict = field(default_factory=dict)
 
@@ -409,6 +404,7 @@ class Settings:
             "flush_interval_s": self.flush_interval_s,
             "language": self.language,
             "theme": self.theme,
+            "calendar": self.calendar,
             "prevent_sleep": self.prevent_sleep,
             "column_widths": self.column_widths,
         }
@@ -416,6 +412,9 @@ class Settings:
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":
         lang = str(d.get("language") or "en").lower()
+        cal = str(d.get("calendar") or "jalali").lower()
+        if cal not in ("jalali", "gregorian", "hijri"):
+            cal = "jalali"
         widths = d.get("column_widths")
         if not isinstance(widths, dict):
             widths = {}
@@ -433,6 +432,7 @@ class Settings:
             flush_interval_s=min(600, max(5, _int(d.get("flush_interval_s"), 30))),
             language="fa" if lang.startswith("fa") else "en",
             theme="dark" if str(d.get("theme") or "light").lower() == "dark" else "light",
+            calendar=cal,
             prevent_sleep=_bool(d.get("prevent_sleep"), False),
             column_widths=clean_widths,
         )

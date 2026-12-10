@@ -13,7 +13,8 @@ from typing import Any, Optional
 
 from PySide6.QtCore import QThread, Signal
 
-from .excel_writer import ExcelWriter, to_jalali
+from .calendars import format_date, format_minute, normalize_calendar
+from .excel_writer import ExcelWriter
 from .i18n import t
 from .models import CONN_MODBUS, CONN_S7, CONN_SIM, PlcConfig, Tag, TEHRAN, now_tehran
 from .modbus import ModbusTcpClient, read_tag
@@ -150,7 +151,7 @@ async def _apply_security(client) -> None:
 
 class PlcWorker(QThread):
     statusChanged = Signal(str, str, str)  # plc_id, state, detail
-    sampleReady = Signal(str, str, str, str)  # plc_id, jalali_date, jalali_time, summary
+    sampleReady = Signal(str, str, str, str)  # plc_id, calendar_date, time, summary
     eventLogged = Signal(str, str, str, str)  # plc_id, level, category, message
 
     def __init__(
@@ -159,11 +160,13 @@ class PlcWorker(QThread):
         data_root: str,
         flush_interval: float = 30.0,
         parent=None,
+        calendar: str = "jalali",
     ) -> None:
         super().__init__(parent)
         self.plc = PlcConfig.from_dict(plc.to_dict())
         self.data_root = data_root
         self.flush_interval = flush_interval
+        self.calendar = normalize_calendar(calendar)
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._writer: Optional[ExcelWriter] = None
@@ -191,6 +194,7 @@ class PlcWorker(QThread):
             self.data_root,
             self.flush_interval,
             on_log=lambda m: self.eventLogged.emit(pid, "error", "storage", m),
+            calendar=self.calendar,
         )
         self._set_state("connecting", t("state.connecting_detail"))
         self._log("info", "app", t("log.start", name=self.plc.name))
@@ -248,10 +252,13 @@ class PlcWorker(QThread):
             self._last_published = dict(values)
         except Exception as exc:  # noqa: BLE001
             self._log("error", "storage", t("log.storage_failed", exc=exc))
-        jd = to_jalali(when)
+        date_text = format_date(when, self.calendar)
         preview = ", ".join(f"{k}={v}" for k, v in list(values.items())[:3])
         self.sampleReady.emit(
-            self.plc.id, jd.strftime("%Y-%m-%d"), jd.strftime("%H:%M:%S"), preview
+            self.plc.id,
+            date_text,
+            when.astimezone(TEHRAN).strftime("%H:%M:%S"),
+            preview,
         )
 
     def _trigger_fired(self, states: dict[str, bool]) -> bool:
@@ -362,7 +369,7 @@ class PlcWorker(QThread):
     def _wait_initial(self) -> bool:
         if self.plc.schedule.mode != "monthly":
             return True
-        delay = self.plc.schedule.next_delay()
+        delay = self.plc.schedule.next_delay(calendar=self.calendar)
         if delay > 1:
             self._set_state(
                 "connected", t("state.waiting", when=self._when_text(delay))
@@ -372,7 +379,7 @@ class PlcWorker(QThread):
     def _wait_next(self, elapsed: float) -> bool:
         sched = self.plc.schedule
         if sched.mode == "monthly":
-            delay = sched.next_delay()
+            delay = sched.next_delay(calendar=self.calendar)
             if delay > 1:
                 self._set_state(
                     "connected", t("state.waiting", when=self._when_text(delay))
@@ -381,10 +388,9 @@ class PlcWorker(QThread):
             delay = max(0.05, sched.interval_seconds() - elapsed)
         return self._sleep_sync(delay)
 
-    @staticmethod
-    def _when_text(delay: float) -> str:
+    def _when_text(self, delay: float) -> str:
         when = now_tehran() + timedelta(seconds=delay)
-        return to_jalali(when).strftime("%Y-%m-%d %H:%M")
+        return format_minute(when, self.calendar)
 
     def _sleep_sync(self, seconds: float) -> bool:
         if seconds > 0:
@@ -802,7 +808,7 @@ class PlcWorker(QThread):
     def _next_delay_async(self, elapsed: float) -> float:
         sched = self.plc.schedule
         if sched.mode == "monthly":
-            delay = sched.next_delay()
+            delay = sched.next_delay(calendar=self.calendar)
             if delay > 1:
                 self._set_state(
                     "connected", t("state.waiting", when=self._when_text(delay))

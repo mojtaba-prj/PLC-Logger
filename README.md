@@ -2,7 +2,7 @@
 
 **English** | [فارسی](#فارسی)
 
-A Windows desktop data logger for industrial PLCs. It samples data from Siemens S7-1200 / S7-300 (over OPC UA or the native S7 protocol) and any Modbus TCP device, and stores every sample in Excel with Jalali (Persian) timestamps plus UTC, data-quality flags, sequence numbers and gap markers. The UI is fully bilingual (English / Persian with RTL layout) and the same data can be mirrored to Google Sheets with an offline store-and-forward queue.
+A Windows desktop data logger for industrial PLCs. It samples data from Siemens S7-1200 / S7-300 (over OPC UA or the native S7 protocol) and any Modbus TCP device, and stores every sample in Excel with dates in a selectable calendar (Jalali / Gregorian / Hijri) plus UTC, data-quality flags, sequence numbers and gap markers. The UI is fully bilingual (English / Persian with RTL layout) and the same data can be mirrored to Google Sheets with an offline store-and-forward queue.
 
 > Built for factory benches and production lines where operators want a dependable Excel log without writing any code.
 
@@ -46,11 +46,12 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 
 - **Four connection types** — OPC UA (Siemens), direct S7 / Snap7 (Siemens), Modbus TCP, and a built-in simulator for offline testing.
 - **Multiple PLCs at once** — each PLC has its own connection, schedule, tags, triggers and storage folder; enable, start/stop, read-now, edit and delete from the list (also via right-click menu).
-- **Flexible scheduling** — seconds (down to 0.1 s, network permitting), minutes, hours, days, or monthly at a chosen Jalali day and time.
+- **Flexible scheduling** — seconds (down to 0.1 s, network permitting), minutes, hours, days, or monthly at a chosen day and time in the selected calendar.
 - **Tag scaling** — per tag name, address, data type, unit, scale and offset (`value × scale + offset`).
 - **Rising-edge triggers** — one or more trigger bits (Bool) per PLC; sample only when a trigger fires (`ANY` / `ALL` modes).
 - **Per-tag deadband** — write a row only when values actually change by more than the configured amount.
-- **Industrial timestamps & quality** — Jalali local time, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration.
+- **Industrial timestamps & quality** — local time in the selected calendar, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration.
+- **Selectable calendar** — Jalali (Shamsi), Gregorian (Miladi) or Hijri (Qamari) from Settings → Calendar; applies to Excel dates, sheet and file names, history filters and reports. UTC columns never change.
 - **Excel storage** — monthly / daily / single-file modes, sheet rotation by row count, file rotation by size, custom file-name patterns, atomic saves, safe handling of files opened in Excel.
 - **Google Sheets live mirroring** — posts rows to a Google Apps Script web app; a persistent JSONL outbox (50 MB cap) queues everything while offline and flushes automatically on reconnect or next startup.
 - **Communication history** — SQLite event log (info / warning / error) with filtering, per-PLC filters, and Excel report export.
@@ -87,7 +88,7 @@ Every data row contains:
 
 | Column | Example | Meaning |
 |---|---|---|
-| Date | `1405-09-18` | Jalali date (local, Asia/Tehran) |
+| Date | `1405-09-18` | Date in the selected calendar (Jalali shown; default), local Asia/Tehran |
 | Time | `13:42:05.123` | Local time; milliseconds if enabled |
 | *(tag columns)* | `Temp (°C)` | Engineering value after scale/offset |
 | UTC (ISO) | `2026-12-09T10:12:05.123Z` | Absolute timestamp, no ambiguity across time zones or DST |
@@ -118,19 +119,19 @@ Priority: triggers override the deadband (a trigger edge always writes), and `Re
 ## Excel output
 
 - Default folder: `<Data folder>\<PLC name>\`.
-- Default names (Jalali):
+- Default names (Jalali shown; the selected calendar is used):
   - `monthly` — `Line1_1405-09.xlsx` with one sheet per day (`1405-09-18`)
   - `daily` — `Line1_1405-09-18.xlsx`
   - `single` — `Line1.xlsx` with sheets `data`, `data-2`, … when rotating
 - Rotation: new sheet after **max rows**; new file part `_p2` after **max size MB**.
-- Custom name pattern with tokens: `{name}`, `{ym}` (1405-09), `{date}` (1405-09-18), `{year}`, `{month}`, `{day}` — e.g. `Line1_{date}_shiftA`.
+- Custom name pattern with tokens: `{name}`, `{ym}` (1405-09), `{date}` (1405-09-18), `{year}`, `{month}`, `{day}` (all in the selected calendar) — e.g. `Line1_{date}_shiftA`.
 - Writes are buffered (flush interval, default 30 s), saved atomically via a temp file + rename.
 - If the workbook is open in Excel, rows stay in the pending queue and are written as soon as the file is released (with a single log warning instead of data loss).
 - The header is localized (English or Persian) and rewritten when the UI language changes; existing data columns are preserved.
 
 ## Google Sheets mirroring
 
-Set a **Google Apps Script Web App URL** and a shared **token** per PLC. Every written row is posted in batches as JSON:
+Set a **Google Apps Script Web App URL** and a shared **token** per PLC. Every written row is posted in batches as JSON. File and sheet names follow the selected calendar (the example shows Jalali):
 
 ```json
 {
@@ -178,7 +179,7 @@ Reliability:
 ## Reports & history
 
 - Every connection event, tag error, gap, export, service action and Google Sheets state change is stored in a local SQLite database (`history.db`).
-- The *Reports & communication history* tab filters by PLC, level and date range, shows per-PLC summaries (errors, warnings, totals, last event) and exports everything to a styled Excel report with Jalali dates.
+- The *Reports & communication history* tab filters by PLC, level and date range, shows per-PLC summaries (errors, warnings, totals, last event) and exports everything to a styled Excel report with dates in the selected calendar.
 - The history can be cleared from the UI; counters (samples today, error counts) are persisted separately in `stats.json`.
 
 ## Windows service & autostart
@@ -245,6 +246,7 @@ app/
   models.py              PLC / tag / schedule / storage models
   store.py               Config, runtime counters, backup/restore
   worker.py              Sampling engine (OPC UA, S7, Modbus, simulator)
+  calendars.py           Jalali / Gregorian / Hijri date conversion and formatting
   excel_writer.py        Excel writer, rotation, meta columns, upgrades
   gsheet.py              Google Sheets sync + persistent outbox
   history_db.py          SQLite event log
@@ -283,7 +285,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 
 # PLC Logger — دیتالاگر صنعتی پی‌ال‌سی
 
-یک برنامهٔ ویندوزی برای ثبت داده‌های صنعتی از PLCهای زیمنس (S7-1200 و S7-300) از طریق OPC UA یا پروتکل مستقیم S7، و هر دستگاه Modbus TCP. هر نمونه در فایل اکسل با تاریخ شمسی و UTC، کیفیت داده، شمارهٔ ترتیب و علامت‌گذاری قطعی ذخیره می‌شود. رابط کاربری کاملاً دوزبانه (انگلیسی/فارسی با چیدمان راست‌به‌چپ) است و همان داده‌ها می‌توانند با صف آفلاین پایدار به Google Sheets هم منتقل شوند.
+یک برنامهٔ ویندوزی برای ثبت داده‌های صنعتی از PLCهای زیمنس (S7-1200 و S7-300) از طریق OPC UA یا پروتکل مستقیم S7، و هر دستگاه Modbus TCP. هر نمونه در فایل اکسل با تاریخ در تقویم انتخابی (هجری شمسی، میلادی یا هجری قمری) و UTC، کیفیت داده، شمارهٔ ترتیب و علامت‌گذاری قطعی ذخیره می‌شود. رابط کاربری کاملاً دوزبانه (انگلیسی/فارسی با چیدمان راست‌به‌چپ) است و همان داده‌ها می‌توانند با صف آفلاین پایدار به Google Sheets هم منتقل شوند.
 
 ## تصاویر برنامه
 
@@ -301,11 +303,12 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 
 - **چهار نوع اتصال:** OPC UA زیمنس، S7 مستقیم (Snap7)، Modbus TCP و شبیه‌ساز داخلی برای تست بدون سخت‌افزار.
 - **چند PLC هم‌زمان:** هر PLC اتصال، زمان‌بندی، تگ‌ها، تریگرها و پوشهٔ ذخیرهٔ مستقل دارد؛ شروع/توقف، خواندن فوری، ویرایش و حذف (هم از منوی راست‌کلیک).
-- **زمان‌بندی انعطاف‌پذیر:** ثانیه (تا ۰٫۱ ثانیه بسته به شبکه)، دقیقه، ساعت، روز، یا ماهانه در روز و ساعت مشخص شمسی.
+- **زمان‌بندی انعطاف‌پذیر:** ثانیه (تا ۰٫۱ ثانیه بسته به شبکه)، دقیقه، ساعت، روز، یا ماهانه در روز و ساعت مشخص بر اساس تقویم انتخابی.
 - **مقیاس‌گذاری تگ:** نام، آدرس، نوع داده، واحد، ضریب و آفست (`مقدار × ضریب + آفست`).
 - **تریگر لبهٔ بالا رونده:** یک یا چند بیت Bool؛ نمونه فقط با فعال‌شدن تریگر ثبت می‌شود (حالت ANY / ALL).
 - **Deadband برای هر تگ:** ردیف فقط وقتی نوشته می‌شود که مقدار به‌اندازهٔ کافی تغییر کرده باشد.
-- **زمان استاندارد و کیفیت داده:** زمان محلی شمسی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی.
+- **زمان استاندارد و کیفیت داده:** زمان محلی در تقویم انتخابی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی.
+- **تقویم انتخابی:** هجری شمسی، میلادی یا هجری قمری از مسیر تنظیمات ← تقویم؛ روی تاریخ در اکسل، نام فایل و شیت، فیلتر تاریخچه و گزارش‌ها اعمال می‌شود و ستون UTC تغییری نمی‌کند.
 - **ذخیره در اکسل:** حالت ماهانه/روزانه/تک‌فایل، چرخش شیت بر اساس تعداد ردیف، چرخش فایل بر اساس حجم، الگوی نام دلخواه، ذخیرهٔ اتمیک و رفتار امن وقتی فایل در Excel باز است.
 - **آینهٔ Google Sheets:** ارسال ردیف‌ها به Web App گوگل؛ صف پایدار JSONL (سقف ۵۰ مگابایت) هنگام قطعی اینترنت و تخلیهٔ خودکار پس از اتصال یا در شروع بعدی.
 - **تاریخچهٔ ارتباطات:** پایگاه SQLite با فیلتر PLC/سطح/بازهٔ زمانی و خروجی گزارش اکسل.
@@ -338,7 +341,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 
 ## کیفیت داده و زمان
 
-- **تاریخ/ساعت شمسی:** زمان محلی تهران، با میلی‌ثانیه در صورت فعال بودن گزینه.
+- **تاریخ/ساعت در تقویم انتخابی:** زمان محلی تهران، با میلی‌ثانیه در صورت فعال بودن گزینه.
 - **UTC (ISO):** مثل `2026-12-09T10:12:05.123Z`؛ بدون ابهام بین مناطق زمانی و تغییر ساعت.
 - **Seq:** شمارهٔ ردیف داخل شیت (پس از ری‌استارت هم ادامه می‌یابد).
 - **Quality:** `Good` (همه‌چیز سالم)، `Uncertain` (خطای خواندن یک یا چند تگ)، `Gap` (ردیف نشانگر قطعی).
@@ -363,15 +366,15 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 ## خروجی اکسل
 
 - پوشهٔ پیش‌فرض: `<پوشهٔ داده>\<نام PLC>\`.
-- نام‌گذاری پیش‌فرض (شمسی): ماهانه → `Line1_1405-09.xlsx` با یک شیت برای هر روز (`1405-09-18`)؛ روزانه → `Line1_1405-09-18.xlsx`؛ تک‌فایل → `Line1.xlsx` با شیت‌های `data`، `data-2` و…
+- نام‌گذاری پیش‌فرض (نمونه با تقویم شمسی؛ تاریخ‌ها از تقویم انتخابی می‌آیند): ماهانه → `Line1_1405-09.xlsx` با یک شیت برای هر روز (`1405-09-18`)؛ روزانه → `Line1_1405-09-18.xlsx`؛ تک‌فایل → `Line1.xlsx` با شیت‌های `data`، `data-2` و…
 - چرخش: شیت جدید پس از **حداکثر ردیف**؛ فایل جدید `_p2` پس از **حداکثر حجم**.
-- الگوی نام دلخواه با توکن‌های `{name}`، `{ym}`، `{date}`، `{year}`، `{month}`، `{day}`.
+- الگوی نام دلخواه با توکن‌های `{name}`، `{ym}`، `{date}`، `{year}`، `{month}`، `{day}` (همه بر اساس تقویم انتخابی).
 - نوشتن با بافر (پیش‌فرض هر ۳۰ ثانیه) و ذخیرهٔ اتمیک؛ اگر فایل در Excel باز باشد، ردیف‌ها در صف می‌مانند و پس از بستن فایل نوشته می‌شوند (بدون از دست رفتن داده).
 - عنوان ستون‌ها با زبان رابط هماهنگ است و هنگام تغییر زبان بازنویسی می‌شود؛ داده‌های قبلی حفظ می‌شوند.
 
 ## آینهٔ Google Sheets
 
-آدرس Web App متصل به Google Apps Script و یک توکن مشترک برای هر PLC تنظیم می‌شود. ردیف‌ها به‌صورت JSON دسته‌ای ارسال می‌شوند:
+آدرس Web App متصل به Google Apps Script و یک توکن مشترک برای هر PLC تنظیم می‌شود. ردیف‌ها به‌صورت JSON دسته‌ای ارسال می‌شوند؛ نام فایل و شیت از تقویم انتخابی می‌آید (نمونه با تقویم شمسی):
 
 ```json
 {
@@ -394,7 +397,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 ## گزارش و تاریخچه
 
 - هر رویداد اتصال، خطای تگ، Gap، خروجی گرفتن، عملیات سرویس و وضعیت Google Sheets در پایگاه SQLite محلی (`history.db`) ثبت می‌شود.
-- تب «گزارش و تاریخچه ارتباطات» فیلتر بر اساس PLC، سطح و بازهٔ زمانی، خلاصهٔ هر PLC (خطا، هشدار، تعداد، آخرین رویداد) و خروجی اکسل با تاریخ شمسی دارد.
+- تب «گزارش و تاریخچه ارتباطات» فیلتر بر اساس PLC، سطح و بازهٔ زمانی، خلاصهٔ هر PLC (خطا، هشدار، تعداد، آخرین رویداد) و خروجی اکسل با تاریخ در تقویم انتخابی دارد.
 - تاریخچه از رابط کاربری قابل پاک‌سازی است؛ شمارنده‌ها جداگانه در `stats.json` نگهداری می‌شوند.
 
 ## سرویس ویندوز و اجرای خودکار

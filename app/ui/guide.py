@@ -58,7 +58,8 @@ def _css() -> str:
 _GUIDE_EN = """
 <h1>PLC Logger — User guide</h1>
 <p>This application reads data from Siemens S7-1200 / S7-300 PLCs and other devices on a
-schedule and stores every sample in Excel with Jalali (Persian) date and time. Three
+schedule and stores every sample in Excel with date and time in the selected calendar
+(Jalali, Gregorian or Hijri). Three
 protocols are supported: OPC UA (native server on the PLC), direct S7 (Snap7) and
 Modbus TCP.</p>
 
@@ -156,7 +157,8 @@ response time, so pick a value your device can sustain.</li>
 <li><b>Minutes</b> — process trends, e.g. every 5 min.</li>
 <li><b>Hours</b> — slowly changing counters, e.g. every 1 h.</li>
 <li><b>Days</b> — every N × 24 h from the start of collection.</li>
-<li><b>Monthly</b> — once a month on a chosen Jalali day and time, e.g. day 1 at 08:00.
+<li><b>Monthly</b> — once a month on a chosen day of the calendar selected in
+Settings (Jalali, Gregorian or Hijri) and a chosen time, e.g. day 1 at 08:00.
 If the month has fewer days, its last day is used.</li>
 </ul>
 <div class="note">All schedules use the Tehran time zone. In monthly mode the app waits
@@ -187,7 +189,7 @@ decide recording and the deadband is ignored.</p>
 <p>Each PLC has its own folder and its own storage settings:</p>
 <table>
 <tr><th>Mode</th><th>File</th><th>Sheets</th></tr>
-<tr><td>Monthly (default)</td><td><code>PLC1_1405-09.xlsx</code></td><td>One sheet per Jalali day: <code>1405-09-18</code></td></tr>
+<tr><td>Monthly (default)</td><td><code>PLC1_1405-09.xlsx</code></td><td>One sheet per day (selected calendar): <code>1405-09-18</code></td></tr>
 <tr><td>Daily</td><td><code>PLC1_1405-09-18.xlsx</code></td><td><code>1405-09-18</code></td></tr>
 <tr><td>Single rotating</td><td><code>PLC1.xlsx</code></td><td><code>data</code>, <code>data-2</code>, …</td></tr>
 </table>
@@ -196,7 +198,8 @@ decide recording and the deadband is ignored.</p>
 <li>When a file reaches <b>Max file size</b>, a new part file is created (<code>PLC1_1405-09_p2.xlsx</code>).</li>
 <li>Data is flushed to disk every <i>Flush interval</i> seconds (default 30) and when
 the worker stops, so a power loss loses at most the last flush window.</li>
-<li>The date and time columns are Jalali; enable <b>milliseconds</b> if you need them.</li>
+<li>The date column follows the calendar selected in Settings (Jalali by default);
+enable <b>milliseconds</b> if you need them.</li>
 <li>Every row also stores <b>UTC</b> (ISO 8601), a per-sheet <b>Seq</b> number, a
 <b>Quality</b> flag (<code>Good</code>, <code>Uncertain</code> or <code>Gap</code>) and a
 <b>Note</b> column (gap duration). Quality is <code>Uncertain</code> when some tags could
@@ -206,7 +209,8 @@ the next write; earlier rows stay blank.</li>
 <li><b>File name pattern</b>: in the PLC storage page you can set a custom file name,
 e.g. <code>{name}_{date}</code>. Available tokens: <code>{name}</code>,
 <code>{year}</code>, <code>{month}</code>, <code>{day}</code>, <code>{ym}</code>
-(1405-09) and <code>{date}</code> (1405-09-18). Leave empty to keep the default name.</li>
+(1405-09) and <code>{date}</code> (1405-09-18), all in the selected calendar. Leave
+empty to keep the default name.</li>
 </ul>
 <div class="warn">If the Excel file is open in Excel, the app automatically closes that
 workbook (via COM) before saving and logs it. If it cannot close it (e.g. a modal
@@ -223,8 +227,8 @@ storage page.</p>
 <li><b>Deploy → New deployment → Web app</b>; execute as <i>Me</i> and allow access
 to <i>Anyone</i>. Copy the <code>/exec</code> URL.</li>
 <li>In the PLC → Storage → Google Sheets, paste the URL and the same secret, then save.</li>
-<li>Start collection; rows appear in a sheet named after the Jalali date
-(<code>1405-09-18</code>) and the first row contains the headers.</li>
+<li>Start collection; rows appear in a sheet named after the date in the selected
+calendar (<code>1405-09-18</code>) and the first row contains the headers.</li>
 </ol>
 <div class="note">If Google Sheets is unreachable, rows are queued in a local outbox
 file inside the PLC folder and retried automatically. The outbox is capped at 50 MB;
@@ -262,12 +266,14 @@ every <i>Retry interval</i>.</p>
 <p>Use <b>Read now</b> to take an immediate sample without waiting for the schedule.</p>
 <p>The <b>Samples today</b> and per-PLC <b>Errors</b> counters are saved when the app quits
 (and every few seconds while running), so they survive a restart. Only the samples
-counter resets at the start of each new Jalali day; error counters keep accumulating.</p>
+counter resets at the start of each new day in the selected calendar; error counters
+keep accumulating.</p>
 
 <h2>9. History and reports</h2>
 <p>The second tab keeps a permanent log of connections, disconnections, tag errors,
 configuration changes and storage problems in a local database. Filter by PLC and by
-Jalali date range (format <code>1405-09-18</code>), then export to Excel. The export
+date range in the selected calendar (format <code>YYYY-MM-DD</code>, e.g.
+<code>1405-09-18</code> or <code>2026-12-09</code>), then export to Excel. The export
 contains an <i>Events</i> sheet and a per-PLC <i>Summary</i> sheet.</p>
 <p><b>Clear history</b> deletes all stored communication events after a confirmation.
 This cannot be undone but does not touch Excel files or the sample/error counters.</p>
@@ -282,6 +288,10 @@ This cannot be undone but does not touch Excel files or the sample/error counter
 
 <h2>11. Appearance, sleep, service and backups</h2>
 <ul>
+<li><b>Calendar</b>: Settings → Calendar selects Jalali (Shamsi), Gregorian (Miladi) or
+Hijri (Qamari) for dates in Excel, file and sheet names, history and reports. UTC
+columns never change. Hijri is computed arithmetically and may differ by a day from
+local moon sighting.</li>
 <li><b>Theme</b>: Settings → Theme switches between Fluent light and dark immediately;
 the choice is saved.</li>
 <li><b>Prevent sleep</b>: Settings → Prevent system sleep keeps Windows awake while
@@ -326,7 +336,8 @@ appears in the live log.</li>
 _GUIDE_FA = """
 <h1>PLC Logger — راهنمای استفاده</h1>
 <p>این برنامه داده PLC های زیمنس S7-1200 و S7-300 و سایر تجهیزات را به‌صورت زمان‌بندی‌شده
-می‌خواند و هر نمونه را با تاریخ و ساعت شمسی در اکسل ذخیره می‌کند. سه پروتکل پشتیبانی می‌شود:
+می‌خواند و هر نمونه را با تاریخ و ساعت بر اساس تقویم انتخاب‌شده (هجری شمسی، میلادی یا
+هجری قمری) در اکسل ذخیره می‌کند. سه پروتکل پشتیبانی می‌شود:
 OPC UA (سرور داخلی PLC)، S7 مستقیم (Snap7) و Modbus TCP.</p>
 
 <h2>۱. شروع سریع</h2>
@@ -420,7 +431,8 @@ PLC و شبکه هستند؛ مقداری انتخاب کنید که دستگا�
 <li><b>دقیقه</b> — روند فرآیند، مثلاً هر ۵ دقیقه.</li>
 <li><b>ساعت</b> — شمارنده‌های کند، مثلاً هر ۱ ساعت.</li>
 <li><b>روز</b> — هر N × ۲۴ ساعت از زمان شروع جمع‌آوری.</li>
-<li><b>ماهانه</b> — یک بار در ماه، در روز و ساعت شمسی مشخص؛ مثلاً روز ۱ ساعت ۰۸:۰۰.
+<li><b>ماهانه</b> — یک بار در ماه، در روز انتخاب‌شده از تقویمِ تنظیمات (هجری شمسی،
+میلادی یا هجری قمری) و ساعت مشخص؛ مثلاً روز ۱ ساعت ۰۸:۰۰.
 اگر ماه کوتاه‌تر باشد، آخرین روز ماه استفاده می‌شود.</li>
 </ul>
 <div class="note">همه زمان‌ها به وقت تهران هستند. در حالت ماهانه برنامه تا لحظه مقرر
@@ -451,7 +463,7 @@ NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همچنان فو�
 <p>هر PLC پوشه و تنظیمات ذخیره‌سازی مستقل دارد:</p>
 <table>
 <tr><th>حالت</th><th>نام فایل</th><th>شیت‌ها</th></tr>
-<tr><td>ماهانه (پیش‌فرض)</td><td><code>PLC1_1405-09.xlsx</code></td><td>یک شیت برای هر روز شمسی: <code>1405-09-18</code></td></tr>
+<tr><td>ماهانه (پیش‌فرض)</td><td><code>PLC1_1405-09.xlsx</code></td><td>یک شیت برای هر روز (تقویم انتخابی): <code>1405-09-18</code></td></tr>
 <tr><td>روزانه</td><td><code>PLC1_1405-09-18.xlsx</code></td><td><code>1405-09-18</code></td></tr>
 <tr><td>تجمعی با چرخش</td><td><code>PLC1.xlsx</code></td><td><code>data</code>، <code>data-2</code>، …</td></tr>
 </table>
@@ -460,7 +472,8 @@ NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همچنان فو�
 <li>با رسیدن به <b>حداکثر حجم</b> فایل جدید ساخته می‌شود (<code>PLC1_1405-09_p2.xlsx</code>).</li>
 <li>نوشتن روی دیسک هر «فاصله ذخیره موقت» (پیش‌فرض ۳۰ ثانیه) و هنگام توقف انجام می‌شود؛
 در بدترین حالت فقط داده همان بازه را از دست می‌دهید.</li>
-<li>ستون تاریخ و ساعت شمسی است؛ در صورت نیاز میلی‌ثانیه را فعال کنید.</li>
+<li>ستون تاریخ بر اساس تقویم انتخاب‌شده در تنظیمات است (پیش‌فرض شمسی)؛ در صورت نیاز
+میلی‌ثانیه را فعال کنید.</li>
 <li>هر سطر این ستون‌ها را هم دارد: <b>UTC</b> (ISO 8601)، <b>شماره نمونه</b> در هر شیت،
 <b>کیفیت</b> (<code>Good</code>، <code>Uncertain</code> یا <code>Gap</code>) و
 <b>یادداشت</b> (مدت گپ). کیفیت وقتی <code>Uncertain</code> می‌شود که چند تگ خوانده
@@ -470,7 +483,7 @@ NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همچنان فو�
 <li><b>الگوی نام فایل</b>: در صفحه ذخیره‌سازی PLC می‌توانید نام فایل را دلخواه کنید؛
 مثلاً <code>{name}_{date}</code>. کلمات قابل استفاده: <code>{name}</code>،
 <code>{year}</code>، <code>{month}</code>، <code>{day}</code>، <code>{ym}</code>
-(۱۴۰۵-۰۹) و <code>{date}</code> (۱۴۰۵-۰۹-۱۸). خالی = نام پیش‌فرض.</li>
+(۱۴۰۵-۰۹) و <code>{date}</code> (۱۴۰۵-۰۹-۱۸) — همگی بر اساس تقویم انتخابی. خالی = نام پیش‌فرض.</li>
 </ul>
 <div class="warn">اگر فایل اکسل در اکسل باز باشد، برنامه پیش از ذخیره همان Workbook را
 (از طریق COM) می‌بندد و در لاگ ثبت می‌کند. اگر بستن ممکن نباشد (مثلاً پنجره مودال باز
@@ -487,8 +500,8 @@ PLC وارد می‌کنید.</p>
 <li><b>Deploy → New deployment → Web app</b>؛ اجرا به‌عنوان <i>Me</i> و دسترسی
 <i>Anyone</i>. آدرس <code>/exec</code> را کپی کنید.</li>
 <li>در PLC → ذخیره‌سازی → Google Sheets، آدرس و همان رمز را وارد و ذخیره کنید.</li>
-<li>جمع‌آوری را شروع کنید؛ سطرها در شیتی به نام تاریخ شمسی (<code>1405-09-18</code>)
-و سطر اول شامل سرستون‌ها ثبت می‌شوند.</li>
+<li>جمع‌آوری را شروع کنید؛ سطرها در شیتی به نام تاریخ (تقویم انتخابی، مثل
+<code>1405-09-18</code>) و سطر اول شامل سرستون‌ها ثبت می‌شوند.</li>
 </ol>
 <div class="note">اگر گوگل شیت در دسترس نباشد، سطرها در یک فایل صف محلی داخل پوشه PLC
 ذخیره و به‌طور خودکار دوباره ارسال می‌شوند. حجم صف حداکثر ۵۰ مگابایت است؛ با عبور از
@@ -525,11 +538,12 @@ PLC وارد می‌کنید.</p>
 <p>با <b>خواندن فوری</b> بدون انتظار برای زمان‌بندی، یک نمونه فوری بگیرید.</p>
 <p>شمارنده <b>نمونه‌های امروز</b> و ستون <b>خطاها</b> هنگام خروج از برنامه (و هر چند
 ثانیه حین اجرا) ذخیره می‌شوند و پس از اجرای مجدد باقی می‌مانند. فقط شمارنده نمونه‌ها
-در شروع هر روز شمسی جدید صفر می‌شود؛ شمارنده خطاها تجمعی می‌ماند.</p>
+در شروع هر روز جدید در تقویم انتخابی صفر می‌شود؛ شمارنده خطاها تجمعی می‌ماند.</p>
 
 <h2>۹. تاریخچه و گزارش</h2>
 <p>تب دوم، سابقه دائمی اتصال/قطع، خطای تگ‌ها، تغییر تنظیمات و خطاهای ذخیره‌سازی را در یک
-پایگاه‌داده محلی نگه می‌دارد. با PLC و بازه تاریخ شمسی (مثل <code>1405-09-18</code>)
+پایگاه‌داده محلی نگه می‌دارد. با PLC و بازه تاریخ در تقویم انتخابی (قالب
+<code>YYYY-MM-DD</code>، مثل <code>1405-09-18</code> یا <code>2026-12-09</code>)
 فیلتر کنید و خروجی اکسل بگیرید. فایل خروجی شامل شیت <i>رویدادها</i> و شیت <i>خلاصه</i>
 برای هر PLC است.</p>
 <p>دکمه <b>پاک کردن تاریخچه</b> پس از تأیید، همه رویدادهای ارتباطی ذخیره‌شده را حذف
@@ -546,6 +560,9 @@ PLC وارد می‌کنید.</p>
 
 <h2>۱۱. ظاهر، خواب سیستم، سرویس و پشتیبان‌گیری</h2>
 <ul>
+<li><b>تقویم</b>: تنظیمات ← تقویم، بین هجری شمسی، میلادی و هجری قمری برای تاریخ
+اکسل، نام فایل و شیت، تاریخچه و گزارش‌ها انتخاب می‌کند. ستون UTC تغییر نمی‌کند.
+تاریخ هجری قمری محاسباتی است و ممکن است یک روز با رؤیت محلی ماه اختلاف داشته باشد.</li>
 <li><b>تم</b>: تنظیمات ← تم، بین روشن و تاریک Fluent جابه‌جا می‌شود و فوراً اعمال و ذخیره می‌شود.</li>
 <li><b>جلوگیری از خواب</b>: تنظیمات ← جلوگیری از خواب سیستم، تا زمانی که جمع‌آوری فعال است
 از خواب رفتن ویندوز جلوگیری می‌کند (خاموش شدن نمایشگر همچنان ممکن است).</li>
