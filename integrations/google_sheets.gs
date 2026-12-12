@@ -14,7 +14,15 @@
  *   the same base name in the Drive of the account that authorized the script.
  * - The spreadsheet id is remembered in script properties, so later batches
  *   keep appending to the same file.
- * - Set SPREADSHEET_ID to force one fixed spreadsheet instead.
+ * - PLC Logger may send max_rows. When the current spreadsheet already holds
+ *   at least that many data rows and a new tab (a new day) starts, the
+ *   receiver creates the next part (Line1_1405-09_p2) and writes there.
+ *   Tabs are never split between parts, so a reconnect can reconcile each tab
+ *   in the part that holds it.
+ * - When the app reconnects after an outage it asks for the current row count
+ *   ("op":"info"), sends only missing rows or, if the sheet differs, rewrites
+ *   the tab ("op":"sync") so the Google Sheet exactly matches the Excel file.
+ * - Set SPREADSHEET_ID to force one fixed spreadsheet instead (no rotating).
  */
 
 var SECRET = 'CHANGE_ME';
@@ -34,8 +42,7 @@ function doPost(e) {
 
     lock.waitLock(30000);
 
-    var target = targetSpreadsheet_(data);
-    var ss = target.ss;
+    if (data.op === 'info') return infoReply_(data);
 
     var cache = null;
     var key = data.batch_id ? 'plc_' + data.batch_id : '';
@@ -44,16 +51,19 @@ function doPost(e) {
     } catch (ignore) {}
     if (cache) {
       if (key) {
-        if (cache.get(key)) return reply(true, 'duplicate', {url: ss.getUrl()});
+        if (cache.get(key)) return reply(true, 'duplicate');
       }
     }
 
-    var name = sheetName_(data.sheet || 'data');
-    var sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
+    var target = targetForWrite_(data);
+    var ss = target.ss;
+    var sh = target.sh;
 
     var headers = data.headers || [];
     var rows = data.rows || [];
+    if (data.op === 'sync' && data.reset) {
+      if (sh.getLastRow() > 0) sh.clearContents();
+    }
     if (headers.length) {
       if (sh.getLastRow() === 0) {
         sh.getRange(1, 1, 1, headers.length).setValues([headers]);
@@ -80,6 +90,7 @@ function doPost(e) {
       created: target.created,
       name: ss.getName(),
       url: ss.getUrl(),
+      rows: dataRows_(sh),
     });
   } catch (err) {
     return reply(false, String(err));
@@ -90,27 +101,190 @@ function doPost(e) {
   }
 }
 
-function targetSpreadsheet_(data) {
-  if (SPREADSHEET_ID) {
-    return {ss: SpreadsheetApp.openById(SPREADSHEET_ID), created: false};
-  }
-  var props = PropertiesService.getScriptProperties();
+// Current state of a tab, used to compute what a reconnect has to send.
+function infoReply_(data) {
   var file = String(data.file || data.sheet || 'PLC Logger');
-  var mapKey = 'sheet:' + file;
-  var id = props.getProperty(mapKey);
-  if (id) {
-    try {
-      return {ss: SpreadsheetApp.openById(id), created: false};
-    } catch (err) {
-      // The file was deleted or is no longer accessible: create it again.
-      props.deleteProperty(mapKey);
+  var sheet = sheetName_(data.sheet || 'data');
+  var headers = [];
+  var rows = 0;
+  var url = '';
+  var name = '';
+  var found = findTab_(file, sheet);
+  var ss = found ? found.ss : currentPart_(file, false);
+  if (ss) {
+    url = ss.getUrl();
+    name = ss.getName();
+    var sh = ss.getSheetByName(sheet);
+    if (sh && sh.getLastRow() > 0) {
+      headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+      rows = dataRows_(sh);
     }
   }
+  return reply(true, 'info', {
+    rows: rows,
+    headers: headers,
+    url: url,
+    name: name,
+  });
+}
+
+function dataRows_(sh) {
+  return Math.max(0, sh.getLastRow() - 1);
+}
+
+// Picks the part (Google spreadsheet) that owns this tab and the tab itself.
+// Existing tabs stay where they were written; a new tab goes to the current
+// part unless that part already reached max_rows, in which case the next part
+// is created so tabs (days) are never split across files.
+function targetForWrite_(data) {
+  var file = String(data.file || data.sheet || 'PLC Logger');
+  var sheet = sheetName_(data.sheet || 'data');
+  var found = findTab_(file, sheet);
+  if (found) return {ss: found.ss, sh: found.sh, created: false};
+
+  var max = maxRows_(data);
+  var created = false;
+  var ss;
+  var part = 0;
+  if (SPREADSHEET_ID) {
+    ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    part = 0;
+  } else {
+    part = partCount_(file);
+    if (!part) {
+      ss = createPart_(file, 1);
+      created = true;
+      part = 1;
+    } else {
+      ss = openPart_(file, part);
+      if (!ss) {
+        ss = createPart_(file, part);
+        created = true;
+      }
+      if (max > 0 && totalDataRows_(ss) >= max) {
+        part = part + 1;
+        ss = createPart_(file, part);
+        created = true;
+      }
+    }
+  }
+
+  var sh = ss.getSheetByName(sheet);
+  if (!sh) sh = ss.insertSheet(sheet);
+  rememberTab_(file, sheet, part);
+  return {ss: ss, sh: sh, created: created};
+}
+
+function maxRows_(data) {
+  var n = Number(data.max_rows || 0);
+  if (!isFinite(n) || n <= 0) return 0;
+  return Math.floor(n);
+}
+
+function totalDataRows_(ss) {
+  var all = ss.getSheets();
+  var total = 0;
+  for (var i = 0; i < all.length; i++) total += dataRows_(all[i]);
+  return total;
+}
+
+// ---------------------------------------------------------------- part store
+function openPart_(file, n) {
+  if (SPREADSHEET_ID) {
+    try {
+      return SpreadsheetApp.openById(SPREADSHEET_ID);
+    } catch (err) {
+      return null;
+    }
+  }
+  var props = PropertiesService.getScriptProperties();
+  var mapKey = n <= 1 ? 'sheet:' + file : 'part:' + file + ':' + n;
+  var id = props.getProperty(mapKey);
+  if (!id) return null;
+  try {
+    return SpreadsheetApp.openById(id);
+  } catch (err) {
+    // The file was deleted or is no longer accessible: forget it.
+    props.deleteProperty(mapKey);
+    return null;
+  }
+}
+
+function currentPart_(file, create) {
+  var n = partCount_(file);
+  if (!n) {
+    return create ? createPart_(file, 1) : null;
+  }
+  var ss = openPart_(file, n);
+  if (!ss && create) ss = createPart_(file, n);
+  return ss;
+}
+
+function partCount_(file) {
+  if (SPREADSHEET_ID) return 1;
+  var props = PropertiesService.getScriptProperties();
+  var raw = props.getProperty('parts:' + file);
+  var n = parseInt(raw, 10);
+  if (isFinite(n) && n > 0) return n;
+  return props.getProperty('sheet:' + file) ? 1 : 0;
+}
+
+function createPart_(file, n) {
+  var props = PropertiesService.getScriptProperties();
+  var title = baseTitle_(file);
+  if (n > 1) title = title + '_p' + n;
+  var ss = SpreadsheetApp.create(title.substring(0, 100));
+  if (n <= 1) props.setProperty('sheet:' + file, ss.getId());
+  else props.setProperty('part:' + file + ':' + n, ss.getId());
+  props.setProperty('parts:' + file, String(n));
+  return ss;
+}
+
+function findTab_(file, sheet) {
+  if (SPREADSHEET_ID) {
+    var ss = openPart_(file, 1);
+    if (ss) {
+      var sh = ss.getSheetByName(sheet);
+      if (sh) return {ss: ss, sh: sh, part: 0};
+    }
+    return null;
+  }
+  var props = PropertiesService.getScriptProperties();
+  var mapped = parseInt(props.getProperty(tabKey_(file, sheet)), 10);
+  if (isFinite(mapped) && mapped > 0) {
+    var part = openPart_(file, mapped);
+    if (part) {
+      var tab = part.getSheetByName(sheet);
+      if (tab) return {ss: part, sh: tab, part: mapped};
+    }
+  }
+  var count = partCount_(file);
+  for (var n = count; n >= 1; n--) {
+    var candidate = openPart_(file, n);
+    if (!candidate) continue;
+    var entry = candidate.getSheetByName(sheet);
+    if (entry) {
+      rememberTab_(file, sheet, n);
+      return {ss: candidate, sh: entry, part: n};
+    }
+  }
+  return null;
+}
+
+function rememberTab_(file, sheet, part) {
+  if (SPREADSHEET_ID || !part) return;
+  PropertiesService.getScriptProperties().setProperty(
+    tabKey_(file, sheet), String(part)
+  );
+}
+
+function tabKey_(file, sheet) {
+  return 'tab:' + file + '::' + sheet;
+}
+
+function baseTitle_(file) {
   var title = file.replace(/\.xlsx$/i, '').substring(0, 100);
-  if (!title) title = 'PLC Logger';
-  var ss = SpreadsheetApp.create(title);
-  props.setProperty(mapKey, ss.getId());
-  return {ss: ss, created: true};
+  return title || 'PLC Logger';
 }
 
 function sheetName_(value) {
@@ -142,6 +316,8 @@ function reply(ok, message, extra) {
     if (extra.created) body.created = true;
     if (extra.name) body.name = extra.name;
     if (extra.url) body.url = extra.url;
+    if (typeof extra.rows === 'number') body.rows = extra.rows;
+    if (Array.isArray(extra.headers)) body.headers = extra.headers;
   }
   return ContentService
     .createTextOutput(JSON.stringify(body))

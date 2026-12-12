@@ -54,7 +54,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - **Industrial timestamps & quality** — local time in the selected calendar, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration.
 - **Selectable calendar** — Jalali (Shamsi), Gregorian (Miladi) or Hijri (Qamari) from Settings → Calendar; applies to Excel dates, sheet and file names, history filters and reports. UTC columns never change.
 - **Excel storage** — monthly / daily / single-file modes, sheet rotation by row count, file rotation by size, custom file-name patterns, atomic saves, safe handling of files opened in Excel.
-- **Google Sheets live mirroring** — the Apps Script receiver auto-creates a Google Sheet named after each local Excel file and appends rows to it; a persistent JSONL outbox (50 MB cap) queues everything while offline and flushes automatically on reconnect or next startup.
+- **Google Sheets live mirroring** — the Apps Script receiver auto-creates a Google Sheet named after each local Excel file and appends rows to it, rotating to a new part file (`_p2`, `_p3`, …) when an optional max-rows limit is reached; a persistent JSONL outbox (50 MB cap) queues everything while offline and flushes automatically on reconnect or next startup, followed by a full Excel-to-sheet reconciliation.
 - **Communication history** — SQLite event log (info / warning / error) with filtering, per-PLC filters, and Excel report export.
 - **Persistent counters** — "samples today" (resets at midnight) and per-PLC error counts survive restarts.
 - **Bilingual Fluent-style UI** — English and Persian (RTL), light and dark themes, system tray, disconnect notifications.
@@ -127,7 +127,7 @@ Priority: triggers override the deadband (a trigger edge always writes), and `Re
 - Rotation: new sheet after **max rows**; new file part `_p2` after **max size MB**.
 - Custom name pattern with tokens: `{name}`, `{ym}` (1405-09), `{date}` (1405-09-18), `{year}`, `{month}`, `{day}` (all in the selected calendar) — e.g. `Line1_{date}_shiftA`.
 - Writes are buffered (flush interval, default 30 s), saved atomically via a temp file + rename.
-- If the workbook is open in Excel, rows stay in the pending queue and are written as soon as the file is released (with a single log warning instead of data loss).
+- If the workbook is open in Excel, rows are also buffered in `excel_pending.jsonl` inside the PLC folder and moved into the workbook automatically once the file is free — even after an app restart (a single log warning instead of data loss).
 - The header is localized (English or Persian) and rewritten when the UI language changes; existing data columns are preserved.
 
 ## Google Sheets mirroring
@@ -142,6 +142,7 @@ Each PLC can mirror every written row into Google Sheets automatically. The app 
 4. Copy the **Web app URL**. It must end with `/exec`; the `/dev` link requires a Google sign-in and cannot be used.
 5. In the app: PLC → **Storage → Google Sheets**, paste the `/exec` URL and the same secret, click **Test connection**, then save. The test sends a ping only and reports the exact problem (sign-in page, wrong token, HTTP error).
 6. Start collection. The first batch creates a Google Sheet named after the local Excel file; inside it, a tab named with the selected-calendar date (for example `1405-09-18`) receives the header row and later samples append to it. The event log reports the created file and its link.
+7. Optional: set **Max rows per sheet file** in the same Google Sheets section. When a new date tab starts and the current Google Sheet already holds that many data rows, the receiver creates the next part (`Line1_1405-09_p2`, `_p3`, …) and continues there. Tabs are never split between files, so reconnect sync stays exact. `0` = no limit; a fixed `SPREADSHEET_ID` disables rotation.
 
 To write into one fixed spreadsheet instead (for example a shared file), create it, share it with the authorizing account, paste its id from the URL into `SPREADSHEET_ID` and deploy a new version. Automatically created files stay in that account's Drive; share them if others need access.
 
@@ -156,7 +157,8 @@ Each batch is JSON:
   "file": "Line1_1405-09.xlsx",
   "sheet": "1405-09-18",
   "headers": ["Date", "Time", "Temp (°C)", "UTC (ISO)", "Seq", "Quality", "Note"],
-  "rows": [["1405-09-18", "13:42:05", 21.5, "2026-12-09T10:12:05.000Z", 1, "Good", ""]]
+  "rows": [["1405-09-18", "13:42:05", 21.5, "2026-12-09T10:12:05.000Z", 1, "Good", ""]],
+  "max_rows": 50000
 }
 ```
 
@@ -164,8 +166,10 @@ Reliability:
 
 - Rows that fail to upload are appended to `gsheet_outbox.jsonl` inside the PLC folder.
 - The outbox is retried every 20 s and at application startup; it is flushed automatically when Google is reachable again.
+- After every reconnect (and at startup) the app asks each sheet for its current row count (`op: "info"`) and sends the rows written while offline; if the tab differs from the Excel file — edited manually, missing rows or more rows than the local file — the tab is rewritten from the Excel file (`op: "sync"`), so the mirror always ends up complete.
 - The receiver locks concurrent writes and ignores duplicate retries via `batch_id`, so a lost response does not duplicate rows.
-- Cap: 50 MB. When exceeded, the oldest half is dropped and a warning is logged.
+- If **Max rows per sheet file** is set, a new day tab opens a new Google Sheet part (`_p2`, `_p3`, …) once the current part is full; existing tabs stay in the part that holds them, so sync remains exact.
+- Cap: 50 MB. When exceeded, the oldest half is dropped and a warning is logged; the reconnect sync then fills the gap from the Excel file.
 - A disk-full or write error is logged once (`storage.disk_full`) instead of silently dropping data.
 - The outbox contains only mirrored data rows — never the URL token or credentials.
 
@@ -229,6 +233,7 @@ First launch creates a simulator PLC so you can see data flowing immediately.
 | OPC UA client certificate | `%APPDATA%\PLCLogger\certs\` |
 | Default data folder | `Documents\PLC_Log_Data\<PLC name>\` |
 | Google Sheets outbox | `<PLC folder>\gsheet_outbox.jsonl` |
+| Excel locked-file buffer | `<PLC folder>\excel_pending.jsonl` |
 
 **Security note:** OPC UA usernames/passwords and the Google Sheets token are stored in `config.json` in plain text on the local machine (they are never part of this repository). Protect your Windows account, or use OPC UA security + per-PLC tokens and rotate them if the machine is shared. Settings backup (`.zip`) also contains these values — treat backups as confidential.
 
@@ -268,7 +273,7 @@ docs/screenshots/        UI screenshots used in this README
 | S7: `optimized block access` error | Disable *Optimized block access* for the DB in TIA Portal, or use OPC UA |
 | S7-300 cannot be reached | Check rack/slot (typ. 0/2), port 102 and PG/OP access |
 | Modbus: illegal data address | Verify area and offset; some devices use 0-based offsets |
-| Rows not written, Excel file open | Close the workbook; pending rows are written automatically afterwards |
+| Rows not written, Excel file open | Close the workbook; samples are buffered in `excel_pending.jsonl` and written automatically afterwards (even after an app restart) |
 | Google Sheets test says token rejected | The token in the app must equal `SECRET` in the script; save the script, then deploy a new version |
 | Google Sheets test shows a sign-in page | Deployment access is not **Anyone**; edit the deployment (Deploy → Manage deployments → Edit) |
 | Google Sheets `/dev` URL rejected | Copy the `/exec` URL instead; `/dev` always requires a Google sign-in |
@@ -311,7 +316,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **زمان استاندارد و کیفیت داده:** زمان محلی در تقویم انتخابی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی.
 - **تقویم انتخابی:** هجری شمسی، میلادی یا هجری قمری از مسیر تنظیمات ← تقویم؛ روی تاریخ در اکسل، نام فایل و شیت، فیلتر تاریخچه و گزارش‌ها اعمال می‌شود و ستون UTC تغییری نمی‌کند.
 - **ذخیره در اکسل:** حالت ماهانه/روزانه/تک‌فایل، چرخش شیت بر اساس تعداد ردیف، چرخش فایل بر اساس حجم، الگوی نام دلخواه، ذخیرهٔ اتمیک و رفتار امن وقتی فایل در Excel باز است.
-- **آینهٔ Google Sheets:** گیرندهٔ Apps Script برای هر فایل اکسل محلی یک Google Sheet هم‌نام می‌سازد و ردیف‌ها را به آن اضافه می‌کند؛ صف پایدار JSONL (سقف ۵۰ مگابایت) هنگام قطعی اینترنت و تخلیهٔ خودکار پس از اتصال یا در شروع بعدی.
+- **آینهٔ Google Sheets:** گیرندهٔ Apps Script برای هر فایل اکسل محلی یک Google Sheet هم‌نام می‌سازد و ردیف‌ها را به آن اضافه می‌کند؛ با رسیدن به سقف سطر اختیاری، فایل بعدی (`_p2`، `_p3`، …) ساخته می‌شود. صف پایدار JSONL (سقف ۵۰ مگابایت) هنگام قطعی اینترنت و تخلیهٔ خودکار پس از اتصال یا در شروع بعدی، به‌همراه سینک کامل فایل اکسل با شیت.
 - **تاریخچهٔ ارتباطات:** پایگاه SQLite با فیلتر PLC/سطح/بازهٔ زمانی و خروجی گزارش اکسل.
 - **شمارنده‌های ماندگار:** «نمونه‌های امروز» (ریست روزانه) و تعداد خطای هر PLC پس از بستن برنامه حفظ می‌شوند.
 - **رابط دوزبانه:** انگلیسی/فارسی راست‌به‌چپ، تم روشن و تاریک، سینی سیستم و اعلان قطعی.
@@ -370,7 +375,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - نام‌گذاری پیش‌فرض (نمونه با تقویم شمسی؛ تاریخ‌ها از تقویم انتخابی می‌آیند): ماهانه → `Line1_1405-09.xlsx` با یک شیت برای هر روز (`1405-09-18`)؛ روزانه → `Line1_1405-09-18.xlsx`؛ تک‌فایل → `Line1.xlsx` با شیت‌های `data`، `data-2` و…
 - چرخش: شیت جدید پس از **حداکثر ردیف**؛ فایل جدید `_p2` پس از **حداکثر حجم**.
 - الگوی نام دلخواه با توکن‌های `{name}`، `{ym}`، `{date}`، `{year}`، `{month}`، `{day}` (همه بر اساس تقویم انتخابی).
-- نوشتن با بافر (پیش‌فرض هر ۳۰ ثانیه) و ذخیرهٔ اتمیک؛ اگر فایل در Excel باز باشد، ردیف‌ها در صف می‌مانند و پس از بستن فایل نوشته می‌شوند (بدون از دست رفتن داده).
+- نوشتن با بافر (پیش‌فرض هر ۳۰ ثانیه) و ذخیرهٔ اتمیک؛ اگر فایل در Excel باز باشد، ردیف‌ها در `excel_pending.jsonl` داخل پوشهٔ PLC هم ذخیره می‌شوند و به‌محض آزاد شدن فایل — حتی پس از بسته و باز شدن برنامه — خودکار به اکسل منتقل می‌شوند (بدون از دست رفتن داده).
 - عنوان ستون‌ها با زبان رابط هماهنگ است و هنگام تغییر زبان بازنویسی می‌شود؛ داده‌های قبلی حفظ می‌شوند.
 
 ## آینهٔ Google Sheets
@@ -385,6 +390,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 4. آدرس **Web app** را کپی کنید؛ باید به `/exec` ختم شود. لینک `/dev` نیازمند ورود با حساب گوگل است و کار نمی‌کند.
 5. در برنامه: PLC → **Storage → Google Sheets**، آدرس `/exec` و همان رمز را وارد کنید، **Test connection** را بزنید و ذخیره کنید. این آزمایش فقط یک ping می‌فرستد و مشکل دقیق را نشان می‌دهد (صفحهٔ ورود، توکن اشتباه، خطای HTTP).
 6. جمع‌آوری را شروع کنید. اولین دسته یک Google Sheet با نام فایل اکسل محلی می‌سازد؛ داخل آن شیتی با تاریخ تقویم انتخابی (مثلاً `1405-09-18`) سرستون‌ها را می‌گیرد و نمونه‌های بعدی به آن اضافه می‌شوند. لاگ رویدادها فایل ساخته‌شده و لینک آن را نشان می‌دهد.
+7. اختیاری: در همان بخش Google Sheets مقدار **حداکثر سطر در هر فایل شیت** را تنظیم کنید. وقتی شیت یک روز جدید شروع شود و فایل گوگل‌شیت فعلی این تعداد سطر داده داشته باشد، گیرنده فایل بعدی (`Line1_1405-09_p2`، `_p3`، …) را می‌سازد و ادامه را در آن می‌نویسد. یک شیت هرگز بین دو فایل تقسیم نمی‌شود تا سینک پس از قطعی دقیق بماند. `0` = بدون محدودیت؛ با `SPREADSHEET_ID` ثابت، چرخش غیرفعال است.
 
 برای استفاده از یک شیت ثابت (مثلاً فایل اشتراکی)، آن را بسازید، با حساب تأییدکنندهٔ اسکریپت به اشتراک بگذارید، شناسهٔ آن را از URL در `SPREADSHEET_ID` بگذارید و نسخهٔ جدید Deploy کنید. فایل‌های خودکار در Drive همان حساب می‌مانند؛ برای دسترسی دیگران آن‌ها را به اشتراک بگذارید.
 
@@ -399,7 +405,8 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
   "file": "Line1_1405-09.xlsx",
   "sheet": "1405-09-18",
   "headers": ["Date", "Time", "Temp (°C)", "UTC (ISO)", "Seq", "Quality", "Note"],
-  "rows": [["1405-09-18", "13:42:05", 21.5, "2026-12-09T10:12:05.000Z", 1, "Good", ""]]
+  "rows": [["1405-09-18", "13:42:05", 21.5, "2026-12-09T10:12:05.000Z", 1, "Good", ""]],
+  "max_rows": 50000
 }
 ```
 
@@ -407,8 +414,10 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 
 - ردیف‌های ارسال‌نشده در `gsheet_outbox.jsonl` داخل پوشهٔ همان PLC ذخیره می‌شوند.
 - تلاش مجدد هر ۲۰ ثانیه و در شروع برنامه؛ پس از برقراری دسترسی به گوگل، صف خودکار تخلیه می‌شود.
+- پس از هر اتصال دوباره (و در شروع برنامه) تعداد سطرهای فعلی هر شیت از گیرنده پرسیده می‌شود (`op: "info"`) و سطرهایی که در زمان قطعی نوشته شده‌اند ارسال می‌گردند؛ اگر شیت با فایل اکسل اختلاف داشته باشد — ویرایش دستی، سطر کمتر یا سطر بیشتر — شیت از روی فایل اکسل بازنویسی می‌شود (`op: "sync"`) تا آینه همیشه کامل باشد.
 - گیرنده نوشتن‌های هم‌زمان را قفل می‌کند و تلاش‌های تکراری را با `batch_id` نادیده می‌گیرد تا پاسخ گم‌شده باعث تکرار سطر نشود.
-- سقف ۵۰ مگابایت؛ در صورت عبور، قدیمی‌ترین نصف حذف و هشدار ثبت می‌شود.
+- اگر **حداکثر سطر در هر فایل شیت** تنظیم شده باشد، شیت هر روز جدید پس از پرشدن فایل فعلی در یک فایل گوگل‌شیت تازه (`_p2`، `_p3`، …) نوشته می‌شود؛ شیت‌های قبلی در همان فایل خود می‌مانند تا سینک دقیق بماند.
+- سقف ۵۰ مگابایت؛ در صورت عبور، قدیمی‌ترین نصف حذف و هشدار ثبت می‌شود و سینک پس از اتصال، این فاصله را از فایل اکسل پر می‌کند.
 - خطای پر بودن دیسک یک بار در لاگ ثبت می‌شود (`storage.disk_full`).
 - صف فقط شامل ردیف‌های داده است و توکن یا رمز در آن ذخیره نمی‌شود.
 
@@ -461,6 +470,7 @@ python main.py
 | گواهی OPC UA | `%APPDATA%\PLCLogger\certs\` |
 | پوشهٔ دادهٔ پیش‌فرض | `Documents\PLC_Log_Data\<نام PLC>\` |
 | صف Google Sheets | `<پوشهٔ PLC>\gsheet_outbox.jsonl` |
+| بافر فایل قفل‌شدهٔ اکسل | `<پوشهٔ PLC>\excel_pending.jsonl` |
 
 **هشدار امنیتی:** نام کاربری/رمز OPC UA و توکن Google Sheets به‌صورت متن ساده در `config.json` روی همان رایانه ذخیره می‌شوند (هرگز در این مخزن قرار ندارند). از حساب ویندوز محافظت کنید و در محیط‌های اشتراکی توکن‌ها را دوره‌ای تغییر دهید. فایل پشتیبان `.zip` نیز شامل همین مقادیر است و باید محرمانه بماند.
 
@@ -472,7 +482,7 @@ python main.py
 | S7: خطای Optimized block | در TIA گزینهٔ Optimized block access بلاک DB را خاموش کنید یا از OPC UA استفاده کنید |
 | S7-300 متصل نمی‌شود | Rack/Slot (معمولاً 0/2)، پورت 102 و دسترسی PG/OP را بررسی کنید |
 | Modbus: illegal data address | ناحیه و آفست را بررسی کنید؛ بعضی دستگاه‌ها آفست صفرمبنا دارند |
-| ردیف نوشته نمی‌شود، فایل اکسل باز است | فایل را ببندید؛ ردیف‌های در صف خودکار نوشته می‌شوند |
+| ردیف نوشته نمی‌شود، فایل اکسل باز است | فایل را ببندید؛ نمونه‌ها در `excel_pending.jsonl` بافر می‌شوند و بعد از آزاد شدن (حتی پس از باز شدن مجدد برنامه) خودکار نوشته می‌شوند |
 | Google Sheets توکن را رد می‌کند | توکن برنامه باید با `SECRET` در اسکریپت یکسان باشد؛ ذخیره و نسخهٔ جدید Deploy کنید |
 | Google Sheets صفحهٔ ورود نشان می‌دهد | دسترسی نشر روی **Anyone** نیست؛ از Deploy → Manage deployments → Edit اصلاح کنید |
 | آدرس `/dev` رد می‌شود | آدرس `/exec` را کپی کنید؛ لینک `/dev` همیشه ورود گوگل می‌خواهد |

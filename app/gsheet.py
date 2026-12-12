@@ -11,7 +11,7 @@ import urllib.request
 import uuid
 from http.cookiejar import CookieJar
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
 from .i18n import t
@@ -22,6 +22,8 @@ _RETRIES = 2
 _OUTBOX_MAX_BYTES = 50 * 1024 * 1024
 _OUTBOX_RETRY_S = 20.0
 _OUTBOX_BATCH = 500
+_SYNC_CHUNK = 500
+_SYNC_RETRY_S = 60.0
 _MISSING = object()
 _MAX_RESPONSE = 64 * 1024
 _USER_AGENT = "PLCLogger/1.1"
@@ -186,7 +188,10 @@ class GoogleSheetSync:
     """Posts Excel rows to a Google Apps Script web app in a daemon thread.
 
     Failed rows are stored in a local JSONL outbox and retried automatically,
-    so a network or Google outage does not lose mirrored data.
+    so a network or Google outage does not lose mirrored data.  When a
+    connection comes back (or at startup) the local Excel workbooks and the
+    remote sheets are reconciled so any rows missed during the outage are
+    copied over and duplicates or extra remote rows are removed.
     """
 
     def __init__(
@@ -196,9 +201,12 @@ class GoogleSheetSync:
         on_log: Optional[Callable[[str], None]] = None,
         timeout: float = 15.0,
         outbox: str | os.PathLike | None = None,
+        source: Optional[Callable[[], list[dict[str, Any]]]] = None,
+        max_rows: int = 0,
     ) -> None:
         self.url = url.strip()
         self.token = token
+        self.max_rows = max(0, int(max_rows))
         self.timeout = timeout
         self._log = on_log or (lambda msg: None)
         self._queue: queue.Queue = queue.Queue(maxsize=_QUEUE_LIMIT)
@@ -211,6 +219,11 @@ class GoogleSheetSync:
         self._disk_warned = False
         self._flushing = False
         self._retry_at = 0.0
+        self._source = source
+        self._sync_needed = source is not None
+        self._syncing = False
+        self._sync_at = 0.0
+        self._sync_old_warned = False
         self._thread = threading.Thread(
             target=self._run, name="gsheet-sync", daemon=True
         )
@@ -250,8 +263,7 @@ class GoogleSheetSync:
             except queue.Empty:
                 first = _MISSING
             if first is _MISSING:
-                if self._outbox is not None and time.monotonic() >= self._retry_at:
-                    self._flush_outbox()
+                self._idle()
                 continue
             batch = [first]
             while len(batch) < _MAX_BATCH:
@@ -283,6 +295,7 @@ class GoogleSheetSync:
                 "sheet": sheet,
                 "headers": items[0].get("headers", []),
                 "rows": [row for item in items for row in item.get("rows", [])],
+                "max_rows": self.max_rows,
             }
             if not self._post(payload):
                 ok = False
@@ -329,6 +342,155 @@ class GoogleSheetSync:
             self._retry_at = 0.0
         if recovered:
             self._log(t("gsheet.recovered"))
+            if not self._syncing:
+                self._sync_needed = True
+        return True
+
+    # -------------------------------------------------------------------- sync
+    def _idle(self) -> None:
+        if self._outbox is not None and time.monotonic() >= self._retry_at:
+            self._flush_outbox()
+        if not self._sync_needed or self._syncing or self._stop.is_set():
+            return
+        if not self._queue.empty():
+            return
+        if self._retry_at > time.monotonic() or self._sync_at > time.monotonic():
+            return
+        if self._outbox is not None:
+            try:
+                if self._outbox.exists() and self._outbox.stat().st_size > 0:
+                    return
+            except OSError:
+                return
+        self._syncing = True
+        try:
+            self._sync_all()
+        finally:
+            self._syncing = False
+
+    def _sync_all(self) -> None:
+        if self._source is None:
+            self._sync_needed = False
+            return
+        try:
+            sheets = self._source()
+        except Exception as exc:  # noqa: BLE001 - keep the sync thread alive
+            self._log(t("gsheet.failed", exc=exc))
+            self._sync_at = time.monotonic() + _SYNC_RETRY_S
+            return
+        self._sync_needed = False
+        count = 0
+        for item in sheets:
+            if self._stop.is_set():
+                return
+            try:
+                result = self._sync_sheet(item)
+            except GSheetError as exc:
+                self._log(t("gsheet.failed", exc=exc))
+                self._sync_needed = True
+                self._sync_at = time.monotonic() + _SYNC_RETRY_S
+                return
+            except Exception as exc:  # noqa: BLE001 - keep the sync thread alive
+                self._log(t("gsheet.failed", exc=exc))
+                self._sync_needed = True
+                self._sync_at = time.monotonic() + _SYNC_RETRY_S
+                return
+            if result == "old":
+                if not self._sync_old_warned:
+                    self._sync_old_warned = True
+                    self._log(t("gsheet.sync_old"))
+                return
+            if result:
+                count += 1
+        if count:
+            self._log(t("gsheet.synced", n=count))
+
+    def _sync_sheet(self, item: dict[str, Any]) -> str:
+        file_name = str(item.get("file") or "")
+        sheet = str(item.get("sheet") or "")
+        headers = [str(h) for h in item.get("headers") or []]
+        rows = list(item.get("rows") or [])
+        if not file_name or not sheet or not headers:
+            return ""
+        info = self._remote_info(file_name, sheet)
+        if info is None:
+            return "old"
+        remote_rows, remote_headers = info
+        remote_headers = [str(v) for v in remote_headers]
+        if len(remote_headers) < len(headers):
+            remote_headers.extend([""] * (len(headers) - len(remote_headers)))
+        else:
+            remote_headers = remote_headers[: len(headers)]
+        same = remote_headers == headers
+        if same and remote_rows == len(rows):
+            return ""
+        if same and remote_rows < len(rows):
+            if self._sync_rows(
+                file_name, sheet, headers, rows[remote_rows:], reset=False
+            ):
+                return "tail"
+            return self._sync_failed()
+        if self._sync_rows(file_name, sheet, headers, rows, reset=True):
+            return "rewrite"
+        return self._sync_failed()
+
+    def _sync_failed(self) -> str:
+        self._sync_needed = True
+        self._sync_at = time.monotonic() + _SYNC_RETRY_S
+        return ""
+
+    def _remote_info(
+        self, file_name: str, sheet: str
+    ) -> Optional[tuple[int, list[Any]]]:
+        payload = {
+            "token": self.token,
+            "op": "info",
+            "file": file_name,
+            "sheet": sheet,
+            "max_rows": self.max_rows,
+        }
+        text = post_json(self.url, payload, self.timeout)
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict) or "rows" not in data:
+            return None
+        try:
+            rows = max(0, int(data.get("rows") or 0))
+        except (TypeError, ValueError):
+            rows = 0
+        headers = data.get("headers")
+        if not isinstance(headers, list):
+            headers = []
+        return rows, headers
+
+    def _sync_rows(
+        self,
+        file_name: str,
+        sheet: str,
+        headers: list[str],
+        rows: list[Any],
+        reset: bool,
+    ) -> bool:
+        chunks = [
+            rows[i : i + _SYNC_CHUNK] for i in range(0, len(rows), _SYNC_CHUNK)
+        ] or [[]]
+        for index, chunk in enumerate(chunks):
+            if self._stop.is_set():
+                return False
+            payload = {
+                "token": self.token,
+                "op": "sync",
+                "file": file_name,
+                "sheet": sheet,
+                "headers": headers,
+                "rows": chunk,
+                "reset": reset and index == 0,
+                "max_rows": self.max_rows,
+            }
+            if not self._post(payload):
+                return False
         return True
 
     # ------------------------------------------------------------------ outbox

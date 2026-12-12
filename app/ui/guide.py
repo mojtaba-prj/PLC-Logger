@@ -180,8 +180,8 @@ next real edge. Choose a schedule interval shorter than the trigger pulse width,
 a short pulse can be missed. An empty list records every scheduled sample as before.</p>
 <p>Use normal bit addresses: <code>DB1.DBX0.0</code> or <code>M10.0</code> (S7),
 <code>C:5</code>, <code>DI:3</code> or <code>HR:0.3</code> (Modbus), or the OPC UA
-NodeId. <b>Read now</b> still requests a sample immediately; it is written only if the
-trigger rises at that moment.</p>
+NodeId. <b>Read now</b> always writes a sample immediately, even when trigger bits are
+configured and no edge is present.</p>
 
 <h3>Deadband (exception reporting)</h3>
 <p>Each tag has a <b>Deadband</b> value in the tag dialog. With 0 (default) every
@@ -219,10 +219,11 @@ e.g. <code>{name}_{date}</code>. Available tokens: <code>{name}</code>,
 (1405-09) and <code>{date}</code> (1405-09-18), all in the selected calendar. Leave
 empty to keep the default name.</li>
 </ul>
-<div class="warn">If the Excel file is open in Excel, the app automatically closes that
+<div class="warn">If the Excel file is open in Excel, the app first tries to close that
 workbook (via COM) before saving and logs it. If it cannot close it (e.g. a modal
-dialog is open in Excel), the sample stays in memory and is written on the next
-flush after the file is closed.</div>
+dialog is open in Excel), every sample is also written to a temporary buffer
+(<code>excel_pending.jsonl</code> in the PLC folder) and moved into Excel automatically
+as soon as the file is free, including after an app restart. Nothing is dropped.</div>
 
 <h3>Google Sheets mirroring</h3>
 <p>Each PLC mirrors its rows into Google Sheets automatically. No Google password or
@@ -245,6 +246,10 @@ needed.</li>
 Excel file; inside it, a tab for the selected-calendar date (for example
 <code>1405-09-18</code>) receives the header row and samples. The event log reports the
 created file with a link.</li>
+<li><b>Max rows per sheet file</b> (optional): when a new date tab starts and the
+current Google Sheet already holds this many data rows, the receiver creates the next
+part (<code>Line1_1405-09_p2</code>, <code>_p3</code>, …) and continues there. A tab is
+never split between files, so reconnect sync stays exact. 0 = no limit.</li>
 </ol>
 <div class="note">To use one fixed spreadsheet instead (for example a shared file),
 create it, share it with the account that authorized the script, paste its id from the
@@ -254,9 +259,36 @@ the authorizing account's Drive; share them if other people need access.</div>
 Deploy → Manage deployments → Edit → Version: New version. If the tag list changes after
 a tab already has data, that tab keeps its old headers; the next date tab starts with the
 current headers.</div>
-<pre><code dir="ltr">var SECRET = 'CHANGE_ME';
+<pre><code dir="ltr">/**
+ * PLC Logger -> Google Sheets receiver (Apps Script).
+ *
+ * Setup
+ * 1. Open https://script.google.com and create a new standalone project
+ *    (no spreadsheet is needed; the receiver creates one per local Excel file).
+ * 2. Paste this file, replace CHANGE_ME with a long random secret and save.
+ * 3. Deploy -> New deployment -> Web app:
+ *    Execute as: Me, Who has access: Anyone.
+ * 4. Copy the Web app URL (it ends with /exec) into PLC Logger.
+ *
+ * Behaviour
+ * - Each local Excel file (e.g. Line1_1405-09.xlsx) gets a Google Sheet with
+ *   the same base name in the Drive of the account that authorized the script.
+ * - The spreadsheet id is remembered in script properties, so later batches
+ *   keep appending to the same file.
+ * - PLC Logger may send max_rows. When the current spreadsheet already holds
+ *   at least that many data rows and a new tab (a new day) starts, the
+ *   receiver creates the next part (Line1_1405-09_p2) and writes there.
+ *   Tabs are never split between parts, so a reconnect can reconcile each tab
+ *   in the part that holds it.
+ * - When the app reconnects after an outage it asks for the current row count
+ *   ("op":"info"), sends only missing rows or, if the sheet differs, rewrites
+ *   the tab ("op":"sync") so the Google Sheet exactly matches the Excel file.
+ * - Set SPREADSHEET_ID to force one fixed spreadsheet instead (no rotating).
+ */
 
-// Optional: paste the id to use one fixed spreadsheet for every local file.
+var SECRET = 'CHANGE_ME';
+
+// Optional: write everything into one existing spreadsheet (paste its id).
 // Leave empty to create one Google Sheet per local Excel file automatically.
 var SPREADSHEET_ID = '';
 
@@ -271,24 +303,28 @@ function doPost(e) {
 
     lock.waitLock(30000);
 
-    var target = targetSpreadsheet_(data);
-    var ss = target.ss;
+    if (data.op === 'info') return infoReply_(data);
 
     var cache = null;
     var key = data.batch_id ? 'plc_' + data.batch_id : '';
-    try { cache = CacheService.getScriptCache(); } catch (ignore) {}
+    try {
+      cache = CacheService.getScriptCache();
+    } catch (ignore) {}
     if (cache) {
       if (key) {
-        if (cache.get(key)) return reply(true, 'duplicate', {url: ss.getUrl()});
+        if (cache.get(key)) return reply(true, 'duplicate');
       }
     }
 
-    var name = sheetName_(data.sheet || 'data');
-    var sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
+    var target = targetForWrite_(data);
+    var ss = target.ss;
+    var sh = target.sh;
 
     var headers = data.headers || [];
     var rows = data.rows || [];
+    if (data.op === 'sync' && data.reset) {
+      if (sh.getLastRow() > 0) sh.clearContents();
+    }
     if (headers.length) {
       if (sh.getLastRow() === 0) {
         sh.getRange(1, 1, 1, headers.length).setValues([headers]);
@@ -315,34 +351,201 @@ function doPost(e) {
       created: target.created,
       name: ss.getName(),
       url: ss.getUrl(),
+      rows: dataRows_(sh),
     });
   } catch (err) {
     return reply(false, String(err));
   } finally {
-    try { lock.releaseLock(); } catch (ignore2) {}
+    try {
+      lock.releaseLock();
+    } catch (ignore2) {}
   }
 }
 
-function targetSpreadsheet_(data) {
-  if (SPREADSHEET_ID) {
-    return {ss: SpreadsheetApp.openById(SPREADSHEET_ID), created: false};
-  }
-  var props = PropertiesService.getScriptProperties();
+// Current state of a tab, used to compute what a reconnect has to send.
+function infoReply_(data) {
   var file = String(data.file || data.sheet || 'PLC Logger');
-  var mapKey = 'sheet:' + file;
-  var id = props.getProperty(mapKey);
-  if (id) {
-    try {
-      return {ss: SpreadsheetApp.openById(id), created: false};
-    } catch (err) {
-      props.deleteProperty(mapKey);
+  var sheet = sheetName_(data.sheet || 'data');
+  var headers = [];
+  var rows = 0;
+  var url = '';
+  var name = '';
+  var found = findTab_(file, sheet);
+  var ss = found ? found.ss : currentPart_(file, false);
+  if (ss) {
+    url = ss.getUrl();
+    name = ss.getName();
+    var sh = ss.getSheetByName(sheet);
+    if (sh && sh.getLastRow() > 0) {
+      headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+      rows = dataRows_(sh);
     }
   }
+  return reply(true, 'info', {
+    rows: rows,
+    headers: headers,
+    url: url,
+    name: name,
+  });
+}
+
+function dataRows_(sh) {
+  return Math.max(0, sh.getLastRow() - 1);
+}
+
+// Picks the part (Google spreadsheet) that owns this tab and the tab itself.
+// Existing tabs stay where they were written; a new tab goes to the current
+// part unless that part already reached max_rows, in which case the next part
+// is created so tabs (days) are never split across files.
+function targetForWrite_(data) {
+  var file = String(data.file || data.sheet || 'PLC Logger');
+  var sheet = sheetName_(data.sheet || 'data');
+  var found = findTab_(file, sheet);
+  if (found) return {ss: found.ss, sh: found.sh, created: false};
+
+  var max = maxRows_(data);
+  var created = false;
+  var ss;
+  var part = 0;
+  if (SPREADSHEET_ID) {
+    ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    part = 0;
+  } else {
+    part = partCount_(file);
+    if (!part) {
+      ss = createPart_(file, 1);
+      created = true;
+      part = 1;
+    } else {
+      ss = openPart_(file, part);
+      if (!ss) {
+        ss = createPart_(file, part);
+        created = true;
+      }
+      if (max > 0 && totalDataRows_(ss) >= max) {
+        part = part + 1;
+        ss = createPart_(file, part);
+        created = true;
+      }
+    }
+  }
+
+  var sh = ss.getSheetByName(sheet);
+  if (!sh) sh = ss.insertSheet(sheet);
+  rememberTab_(file, sheet, part);
+  return {ss: ss, sh: sh, created: created};
+}
+
+function maxRows_(data) {
+  var n = Number(data.max_rows || 0);
+  if (!isFinite(n) || n &lt;= 0) return 0;
+  return Math.floor(n);
+}
+
+function totalDataRows_(ss) {
+  var all = ss.getSheets();
+  var total = 0;
+  for (var i = 0; i &lt; all.length; i++) total += dataRows_(all[i]);
+  return total;
+}
+
+// ---------------------------------------------------------------- part store
+function openPart_(file, n) {
+  if (SPREADSHEET_ID) {
+    try {
+      return SpreadsheetApp.openById(SPREADSHEET_ID);
+    } catch (err) {
+      return null;
+    }
+  }
+  var props = PropertiesService.getScriptProperties();
+  var mapKey = n &lt;= 1 ? 'sheet:' + file : 'part:' + file + ':' + n;
+  var id = props.getProperty(mapKey);
+  if (!id) return null;
+  try {
+    return SpreadsheetApp.openById(id);
+  } catch (err) {
+    // The file was deleted or is no longer accessible: forget it.
+    props.deleteProperty(mapKey);
+    return null;
+  }
+}
+
+function currentPart_(file, create) {
+  var n = partCount_(file);
+  if (!n) {
+    return create ? createPart_(file, 1) : null;
+  }
+  var ss = openPart_(file, n);
+  if (!ss && create) ss = createPart_(file, n);
+  return ss;
+}
+
+function partCount_(file) {
+  if (SPREADSHEET_ID) return 1;
+  var props = PropertiesService.getScriptProperties();
+  var raw = props.getProperty('parts:' + file);
+  var n = parseInt(raw, 10);
+  if (isFinite(n) && n > 0) return n;
+  return props.getProperty('sheet:' + file) ? 1 : 0;
+}
+
+function createPart_(file, n) {
+  var props = PropertiesService.getScriptProperties();
+  var title = baseTitle_(file);
+  if (n > 1) title = title + '_p' + n;
+  var ss = SpreadsheetApp.create(title.substring(0, 100));
+  if (n &lt;= 1) props.setProperty('sheet:' + file, ss.getId());
+  else props.setProperty('part:' + file + ':' + n, ss.getId());
+  props.setProperty('parts:' + file, String(n));
+  return ss;
+}
+
+function findTab_(file, sheet) {
+  if (SPREADSHEET_ID) {
+    var ss = openPart_(file, 1);
+    if (ss) {
+      var sh = ss.getSheetByName(sheet);
+      if (sh) return {ss: ss, sh: sh, part: 0};
+    }
+    return null;
+  }
+  var props = PropertiesService.getScriptProperties();
+  var mapped = parseInt(props.getProperty(tabKey_(file, sheet)), 10);
+  if (isFinite(mapped) && mapped > 0) {
+    var part = openPart_(file, mapped);
+    if (part) {
+      var tab = part.getSheetByName(sheet);
+      if (tab) return {ss: part, sh: tab, part: mapped};
+    }
+  }
+  var count = partCount_(file);
+  for (var n = count; n >= 1; n--) {
+    var candidate = openPart_(file, n);
+    if (!candidate) continue;
+    var entry = candidate.getSheetByName(sheet);
+    if (entry) {
+      rememberTab_(file, sheet, n);
+      return {ss: candidate, sh: entry, part: n};
+    }
+  }
+  return null;
+}
+
+function rememberTab_(file, sheet, part) {
+  if (SPREADSHEET_ID || !part) return;
+  PropertiesService.getScriptProperties().setProperty(
+    tabKey_(file, sheet), String(part)
+  );
+}
+
+function tabKey_(file, sheet) {
+  return 'tab:' + file + '::' + sheet;
+}
+
+function baseTitle_(file) {
   var title = file.replace(/\\.xlsx$/i, '').substring(0, 100);
-  if (!title) title = 'PLC Logger';
-  var ss = SpreadsheetApp.create(title);
-  props.setProperty(mapKey, ss.getId());
-  return {ss: ss, created: true};
+  return title || 'PLC Logger';
 }
 
 function sheetName_(value) {
@@ -356,7 +559,9 @@ function removeDefaultSheet_(ss, keep) {
     var sheet = all[i];
     if (sheet.getName() !== keep.getName()) {
       if (sheet.getLastRow() === 0) {
-        try { ss.deleteSheet(sheet); } catch (ignore) {}
+        try {
+          ss.deleteSheet(sheet);
+        } catch (ignore) {}
       }
     }
   }
@@ -372,15 +577,21 @@ function reply(ok, message, extra) {
     if (extra.created) body.created = true;
     if (extra.name) body.name = extra.name;
     if (extra.url) body.url = extra.url;
+    if (typeof extra.rows === 'number') body.rows = extra.rows;
+    if (Array.isArray(extra.headers)) body.headers = extra.headers;
   }
   return ContentService
     .createTextOutput(JSON.stringify(body))
     .setMimeType(ContentService.MimeType.JSON);
-}</code></pre>
+}
+</code></pre>
 <div class="note">The app follows Google's POST redirects, retries only temporary
 failures and queues rows locally (50 MB cap) when Google is unreachable. If the app
 shows “Google returned a sign-in page”, the deployment access is not <i>Anyone</i>;
-update the deployment and press Test connection again.</div>
+update the deployment and press Test connection again. After an internet outage the app
+asks each sheet for its current row count and copies every row written while offline; if
+the Google tab differs from the Excel file (edited manually or missing rows), it is
+rewritten from the local file.</div>
 
 <h2>8. Status, log and errors</h2>
 <table>
@@ -585,8 +796,8 @@ PLC و شبکه هستند؛ مقداری انتخاب کنید که دستگا�
 زمان‌بندی را کوتاه‌تر از مدت پالس تریگر انتخاب کنید تا پالس‌های کوتاه از دست نروند.</p>
 <p>آدرس‌ها همان آدرس بیت‌های معمولی هستند: <code>DB1.DBX0.0</code> یا <code>M10.0</code>
 برای S7، <code>C:5</code>، <code>DI:3</code> یا <code>HR:0.3</code> برای Modbus و
-NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همچنان فوراً نمونه می‌گیرد، اما فقط اگر
-در همان لحظه لبه تریگر داشته باشد در اکسل نوشته می‌شود.</p>
+NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همیشه بلافاصله یک نمونه در اکسل ثبت
+می‌کند، حتی اگر بیت تریگر در آن لحظه لبه نداشته باشد.</p>
 
 <h3>باند مرده (ثبت استثناها)</h3>
 <p>هر تگ در پنجره ویرایش، مقدار <b>باند مرده</b> دارد. مقدار ۰ (پیش‌فرض) یعنی ثبت در
@@ -623,9 +834,11 @@ NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همچنان فو�
 <code>{year}</code>، <code>{month}</code>، <code>{day}</code>، <code>{ym}</code>
 (۱۴۰۵-۰۹) و <code>{date}</code> (۱۴۰۵-۰۹-۱۸) — همگی بر اساس تقویم انتخابی. خالی = نام پیش‌فرض.</li>
 </ul>
-<div class="warn">اگر فایل اکسل در اکسل باز باشد، برنامه پیش از ذخیره همان Workbook را
-(از طریق COM) می‌بندد و در لاگ ثبت می‌کند. اگر بستن ممکن نباشد (مثلاً پنجره مودال باز
-باشد)، نمونه در حافظه می‌ماند و در ذخیره موقت بعدی پس از بستن فایل نوشته می‌شود.</div>
+<div class="warn">اگر فایل اکسل در اکسل باز باشد، برنامه نخست تلاش می‌کند همان Workbook را
+(از طریق COM) ببندد و در لاگ ثبت می‌کند. اگر بستن ممکن نباشد (مثلاً پنجره مودال باز
+باشد)، همهٔ نمونه‌ها در یک بافر موقت (<code>excel_pending.jsonl</code> در پوشه PLC)
+نوشته می‌شوند و به‌محض آزاد شدن فایل — حتی بعد از بسته و باز شدن برنامه — خودکار به
+اکسل منتقل می‌شوند. هیچ داده‌ای حذف نمی‌شود.</div>
 
 <h3>همگام‌سازی با Google Sheets</h3>
 <p>هر PLC سطرهایش را به‌صورت خودکار در Google Sheets ثبت می‌کند. به رمز گوگل یا کلید
@@ -647,6 +860,11 @@ API نیازی نیست: یک بار گیرنده را منتشر کنید و آ
 <li>جمع‌آوری را شروع کنید. اولین دسته Google Sheet را با نام فایل اکسل محلی می‌سازد؛
 داخل آن، شیتی با تاریخ تقویم انتخابی (مثلاً <code>1405-09-18</code>) سرستون‌ها و
 نمونه‌ها را می‌گیرد. لاگ رویدادها نام فایل ساخته‌شده و لینک آن را نشان می‌دهد.</li>
+<li><b>حداکثر سطر در هر فایل شیت</b> (اختیاری): وقتی شیت یک روز جدید شروع شود و فایل
+گوگل‌شیت فعلی این تعداد سطر داده داشته باشد، گیرنده فایل بعدی
+(<code>Line1_1405-09_p2</code>، <code>_p3</code>، …) را می‌سازد و ادامه را در آن
+می‌نویسد. یک شیت هرگز بین دو فایل تقسیم نمی‌شود تا همگام‌سازی پس از قطعی دقیق بماند.
+۰ = بدون محدودیت.</li>
 </ol>
 <div class="note">برای استفاده از یک شیت ثابت (مثلاً فایل اشتراکی)، آن را بسازید، با
 حساب تأییدکنندهٔ اسکریپت به اشتراک بگذارید، شناسهٔ آن را از URL در
@@ -656,9 +874,36 @@ API نیازی نیست: یک بار گیرنده را منتشر کنید و آ
 Version: New version نسخهٔ جدید منتشر کنید. اگر فهرست تگ‌ها بعد از پرشدن یک شیت تغییر
 کند، همان شیت سرستون‌های قبلی را نگه می‌دارد؛ شیت تاریخ بعدی با سرستون‌های جدید ساخته
 می‌شود.</div>
-<pre><code dir="ltr">var SECRET = 'CHANGE_ME';
+<pre><code dir="ltr">/**
+ * PLC Logger -> Google Sheets receiver (Apps Script).
+ *
+ * Setup
+ * 1. Open https://script.google.com and create a new standalone project
+ *    (no spreadsheet is needed; the receiver creates one per local Excel file).
+ * 2. Paste this file, replace CHANGE_ME with a long random secret and save.
+ * 3. Deploy -> New deployment -> Web app:
+ *    Execute as: Me, Who has access: Anyone.
+ * 4. Copy the Web app URL (it ends with /exec) into PLC Logger.
+ *
+ * Behaviour
+ * - Each local Excel file (e.g. Line1_1405-09.xlsx) gets a Google Sheet with
+ *   the same base name in the Drive of the account that authorized the script.
+ * - The spreadsheet id is remembered in script properties, so later batches
+ *   keep appending to the same file.
+ * - PLC Logger may send max_rows. When the current spreadsheet already holds
+ *   at least that many data rows and a new tab (a new day) starts, the
+ *   receiver creates the next part (Line1_1405-09_p2) and writes there.
+ *   Tabs are never split between parts, so a reconnect can reconcile each tab
+ *   in the part that holds it.
+ * - When the app reconnects after an outage it asks for the current row count
+ *   ("op":"info"), sends only missing rows or, if the sheet differs, rewrites
+ *   the tab ("op":"sync") so the Google Sheet exactly matches the Excel file.
+ * - Set SPREADSHEET_ID to force one fixed spreadsheet instead (no rotating).
+ */
 
-// Optional: paste the id to use one fixed spreadsheet for every local file.
+var SECRET = 'CHANGE_ME';
+
+// Optional: write everything into one existing spreadsheet (paste its id).
 // Leave empty to create one Google Sheet per local Excel file automatically.
 var SPREADSHEET_ID = '';
 
@@ -673,24 +918,28 @@ function doPost(e) {
 
     lock.waitLock(30000);
 
-    var target = targetSpreadsheet_(data);
-    var ss = target.ss;
+    if (data.op === 'info') return infoReply_(data);
 
     var cache = null;
     var key = data.batch_id ? 'plc_' + data.batch_id : '';
-    try { cache = CacheService.getScriptCache(); } catch (ignore) {}
+    try {
+      cache = CacheService.getScriptCache();
+    } catch (ignore) {}
     if (cache) {
       if (key) {
-        if (cache.get(key)) return reply(true, 'duplicate', {url: ss.getUrl()});
+        if (cache.get(key)) return reply(true, 'duplicate');
       }
     }
 
-    var name = sheetName_(data.sheet || 'data');
-    var sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
+    var target = targetForWrite_(data);
+    var ss = target.ss;
+    var sh = target.sh;
 
     var headers = data.headers || [];
     var rows = data.rows || [];
+    if (data.op === 'sync' && data.reset) {
+      if (sh.getLastRow() > 0) sh.clearContents();
+    }
     if (headers.length) {
       if (sh.getLastRow() === 0) {
         sh.getRange(1, 1, 1, headers.length).setValues([headers]);
@@ -717,34 +966,201 @@ function doPost(e) {
       created: target.created,
       name: ss.getName(),
       url: ss.getUrl(),
+      rows: dataRows_(sh),
     });
   } catch (err) {
     return reply(false, String(err));
   } finally {
-    try { lock.releaseLock(); } catch (ignore2) {}
+    try {
+      lock.releaseLock();
+    } catch (ignore2) {}
   }
 }
 
-function targetSpreadsheet_(data) {
-  if (SPREADSHEET_ID) {
-    return {ss: SpreadsheetApp.openById(SPREADSHEET_ID), created: false};
-  }
-  var props = PropertiesService.getScriptProperties();
+// Current state of a tab, used to compute what a reconnect has to send.
+function infoReply_(data) {
   var file = String(data.file || data.sheet || 'PLC Logger');
-  var mapKey = 'sheet:' + file;
-  var id = props.getProperty(mapKey);
-  if (id) {
-    try {
-      return {ss: SpreadsheetApp.openById(id), created: false};
-    } catch (err) {
-      props.deleteProperty(mapKey);
+  var sheet = sheetName_(data.sheet || 'data');
+  var headers = [];
+  var rows = 0;
+  var url = '';
+  var name = '';
+  var found = findTab_(file, sheet);
+  var ss = found ? found.ss : currentPart_(file, false);
+  if (ss) {
+    url = ss.getUrl();
+    name = ss.getName();
+    var sh = ss.getSheetByName(sheet);
+    if (sh && sh.getLastRow() > 0) {
+      headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+      rows = dataRows_(sh);
     }
   }
+  return reply(true, 'info', {
+    rows: rows,
+    headers: headers,
+    url: url,
+    name: name,
+  });
+}
+
+function dataRows_(sh) {
+  return Math.max(0, sh.getLastRow() - 1);
+}
+
+// Picks the part (Google spreadsheet) that owns this tab and the tab itself.
+// Existing tabs stay where they were written; a new tab goes to the current
+// part unless that part already reached max_rows, in which case the next part
+// is created so tabs (days) are never split across files.
+function targetForWrite_(data) {
+  var file = String(data.file || data.sheet || 'PLC Logger');
+  var sheet = sheetName_(data.sheet || 'data');
+  var found = findTab_(file, sheet);
+  if (found) return {ss: found.ss, sh: found.sh, created: false};
+
+  var max = maxRows_(data);
+  var created = false;
+  var ss;
+  var part = 0;
+  if (SPREADSHEET_ID) {
+    ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    part = 0;
+  } else {
+    part = partCount_(file);
+    if (!part) {
+      ss = createPart_(file, 1);
+      created = true;
+      part = 1;
+    } else {
+      ss = openPart_(file, part);
+      if (!ss) {
+        ss = createPart_(file, part);
+        created = true;
+      }
+      if (max > 0 && totalDataRows_(ss) >= max) {
+        part = part + 1;
+        ss = createPart_(file, part);
+        created = true;
+      }
+    }
+  }
+
+  var sh = ss.getSheetByName(sheet);
+  if (!sh) sh = ss.insertSheet(sheet);
+  rememberTab_(file, sheet, part);
+  return {ss: ss, sh: sh, created: created};
+}
+
+function maxRows_(data) {
+  var n = Number(data.max_rows || 0);
+  if (!isFinite(n) || n &lt;= 0) return 0;
+  return Math.floor(n);
+}
+
+function totalDataRows_(ss) {
+  var all = ss.getSheets();
+  var total = 0;
+  for (var i = 0; i &lt; all.length; i++) total += dataRows_(all[i]);
+  return total;
+}
+
+// ---------------------------------------------------------------- part store
+function openPart_(file, n) {
+  if (SPREADSHEET_ID) {
+    try {
+      return SpreadsheetApp.openById(SPREADSHEET_ID);
+    } catch (err) {
+      return null;
+    }
+  }
+  var props = PropertiesService.getScriptProperties();
+  var mapKey = n &lt;= 1 ? 'sheet:' + file : 'part:' + file + ':' + n;
+  var id = props.getProperty(mapKey);
+  if (!id) return null;
+  try {
+    return SpreadsheetApp.openById(id);
+  } catch (err) {
+    // The file was deleted or is no longer accessible: forget it.
+    props.deleteProperty(mapKey);
+    return null;
+  }
+}
+
+function currentPart_(file, create) {
+  var n = partCount_(file);
+  if (!n) {
+    return create ? createPart_(file, 1) : null;
+  }
+  var ss = openPart_(file, n);
+  if (!ss && create) ss = createPart_(file, n);
+  return ss;
+}
+
+function partCount_(file) {
+  if (SPREADSHEET_ID) return 1;
+  var props = PropertiesService.getScriptProperties();
+  var raw = props.getProperty('parts:' + file);
+  var n = parseInt(raw, 10);
+  if (isFinite(n) && n > 0) return n;
+  return props.getProperty('sheet:' + file) ? 1 : 0;
+}
+
+function createPart_(file, n) {
+  var props = PropertiesService.getScriptProperties();
+  var title = baseTitle_(file);
+  if (n > 1) title = title + '_p' + n;
+  var ss = SpreadsheetApp.create(title.substring(0, 100));
+  if (n &lt;= 1) props.setProperty('sheet:' + file, ss.getId());
+  else props.setProperty('part:' + file + ':' + n, ss.getId());
+  props.setProperty('parts:' + file, String(n));
+  return ss;
+}
+
+function findTab_(file, sheet) {
+  if (SPREADSHEET_ID) {
+    var ss = openPart_(file, 1);
+    if (ss) {
+      var sh = ss.getSheetByName(sheet);
+      if (sh) return {ss: ss, sh: sh, part: 0};
+    }
+    return null;
+  }
+  var props = PropertiesService.getScriptProperties();
+  var mapped = parseInt(props.getProperty(tabKey_(file, sheet)), 10);
+  if (isFinite(mapped) && mapped > 0) {
+    var part = openPart_(file, mapped);
+    if (part) {
+      var tab = part.getSheetByName(sheet);
+      if (tab) return {ss: part, sh: tab, part: mapped};
+    }
+  }
+  var count = partCount_(file);
+  for (var n = count; n >= 1; n--) {
+    var candidate = openPart_(file, n);
+    if (!candidate) continue;
+    var entry = candidate.getSheetByName(sheet);
+    if (entry) {
+      rememberTab_(file, sheet, n);
+      return {ss: candidate, sh: entry, part: n};
+    }
+  }
+  return null;
+}
+
+function rememberTab_(file, sheet, part) {
+  if (SPREADSHEET_ID || !part) return;
+  PropertiesService.getScriptProperties().setProperty(
+    tabKey_(file, sheet), String(part)
+  );
+}
+
+function tabKey_(file, sheet) {
+  return 'tab:' + file + '::' + sheet;
+}
+
+function baseTitle_(file) {
   var title = file.replace(/\\.xlsx$/i, '').substring(0, 100);
-  if (!title) title = 'PLC Logger';
-  var ss = SpreadsheetApp.create(title);
-  props.setProperty(mapKey, ss.getId());
-  return {ss: ss, created: true};
+  return title || 'PLC Logger';
 }
 
 function sheetName_(value) {
@@ -758,7 +1174,9 @@ function removeDefaultSheet_(ss, keep) {
     var sheet = all[i];
     if (sheet.getName() !== keep.getName()) {
       if (sheet.getLastRow() === 0) {
-        try { ss.deleteSheet(sheet); } catch (ignore) {}
+        try {
+          ss.deleteSheet(sheet);
+        } catch (ignore) {}
       }
     }
   }
@@ -774,15 +1192,21 @@ function reply(ok, message, extra) {
     if (extra.created) body.created = true;
     if (extra.name) body.name = extra.name;
     if (extra.url) body.url = extra.url;
+    if (typeof extra.rows === 'number') body.rows = extra.rows;
+    if (Array.isArray(extra.headers)) body.headers = extra.headers;
   }
   return ContentService
     .createTextOutput(JSON.stringify(body))
     .setMimeType(ContentService.MimeType.JSON);
-}</code></pre>
+}
+</code></pre>
 <div class="note">برنامه ریدایرکت‌های POST گوگل را دنبال می‌کند، فقط خطاهای موقت را
 دوباره تلاش می‌کند و هنگام قطعی، سطرها را تا سقف ۵۰ مگابایت روی دیسک صف می‌کند. اگر
 پیام «گوگل صفحهٔ ورود برگرداند» دیدید، دسترسی نشر روی Anyone نیست؛ تنظیم را اصلاح و
-دوباره آزمایش کنید.</div>
+دوباره آزمایش کنید. پس از قطعی و وصل دوبارهٔ اینترنت، برنامه تعداد سطرهای فعلی هر شیت
+را می‌پرسد و همهٔ سطرهایی را که در زمان قطعی نوشته شده‌اند منتقل می‌کند؛ اگر شیت گوگل
+با فایل اکسل اختلاف داشته باشد (مثلاً دستی ویرایش شده یا سطر کم داشته باشد)، از روی
+فایل اکسل بازنویسی می‌شود.</div>
 
 <h2>۸. وضعیت، لاگ و خطاها</h2>
 <table>

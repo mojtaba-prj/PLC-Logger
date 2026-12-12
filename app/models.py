@@ -210,6 +210,7 @@ class StorageConfig:
     file_pattern: str = ""
     gsheet_url: str = ""
     gsheet_token: str = ""
+    gsheet_max_rows: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -221,6 +222,7 @@ class StorageConfig:
             "file_pattern": self.file_pattern,
             "gsheet_url": self.gsheet_url,
             "gsheet_token": self.gsheet_token,
+            "gsheet_max_rows": self.gsheet_max_rows,
         }
 
     @classmethod
@@ -234,6 +236,7 @@ class StorageConfig:
             file_pattern=str(d.get("file_pattern") or "").strip()[:120],
             gsheet_url=str(d.get("gsheet_url") or "").strip(),
             gsheet_token=str(d.get("gsheet_token") or ""),
+            gsheet_max_rows=max(0, _int(d.get("gsheet_max_rows"), 0)),
         )
 
 

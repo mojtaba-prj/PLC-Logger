@@ -455,7 +455,8 @@ class PlcWorker(QThread):
                 break
             started = time.monotonic()
             elapsed = started - t0
-            if self.plc.triggers:
+            forced = self._force_sample.is_set()
+            if self.plc.triggers and not forced:
                 if not self._trigger_fired(self._sim_trigger_states(elapsed)):
                     self._set_state("connected", t("state.trigger_wait"))
                     first = False
@@ -479,7 +480,6 @@ class PlcWorker(QThread):
                 else:
                     raw = round(50 + 45 * math.sin(elapsed / 8.0), 3)
                 values[tag.name] = self.scale_value(tag, raw)
-            forced = self._force_sample.is_set()
             if forced:
                 self._force_sample.clear()
             if not self._deadband_allows(values, forced):
@@ -530,8 +530,9 @@ class PlcWorker(QThread):
                     if first and not self._wait_initial():
                         break
                     started = time.monotonic()
+                    forced = self._force_sample.is_set()
                     try:
-                        if self.plc.triggers:
+                        if self.plc.triggers and not forced:
                             if not self._trigger_fired(
                                 self._read_s7_triggers(client, Areas)
                             ):
@@ -557,7 +558,6 @@ class PlcWorker(QThread):
                             t("log.s7_read_failed", exc=exc),
                         )
                         break
-                    forced = self._force_sample.is_set()
                     if forced:
                         self._force_sample.clear()
                     if not self._deadband_allows(values, forced):
@@ -677,8 +677,9 @@ class PlcWorker(QThread):
                     if first and not self._wait_initial():
                         break
                     started = time.monotonic()
+                    forced = self._force_sample.is_set()
                     try:
-                        if self.plc.triggers:
+                        if self.plc.triggers and not forced:
                             if not self._trigger_fired(
                                 self._read_modbus_triggers(client)
                             ):
@@ -704,7 +705,6 @@ class PlcWorker(QThread):
                             t("log.modbus_read_failed", exc=exc),
                         )
                         break
-                    forced = self._force_sample.is_set()
                     if forced:
                         self._force_sample.clear()
                     if not self._deadband_allows(values, forced):
@@ -793,8 +793,9 @@ class PlcWorker(QThread):
                     if first and not self._wait_initial():
                         break
                     started = time.monotonic()
+                    forced = self._force_sample.is_set()
                     try:
-                        if self.plc.triggers:
+                        if self.plc.triggers and not forced:
                             if not self._trigger_fired(
                                 await self._read_opcua_triggers(client)
                             ):
@@ -822,7 +823,6 @@ class PlcWorker(QThread):
                             t("log.opcua_read_failed", exc=exc),
                         )
                         break
-                    forced = self._force_sample.is_set()
                     if forced:
                         self._force_sample.clear()
                     if not self._deadband_allows(values, forced):

@@ -368,6 +368,15 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "gsheet.group": ("Google Sheets", "گوگل شیت"),
     "gsheet.url": ("Web app URL:", "آدرس Web App:"),
     "gsheet.token": ("Shared token:", "توکن مشترک:"),
+    "gsheet.max_rows": ("Max rows per sheet file:", "حداکثر سطر در هر فایل شیت:"),
+    "gsheet.max_rows_hint": (
+        "When a new day's tab starts and the current Google Sheet already holds "
+        "this many data rows, a new file (name_p2, name_p3, …) is created "
+        "automatically. 0 = no limit.",
+        "وقتی شیت یک روز جدید شروع شود و فایل گوگل‌شیت فعلی این تعداد سطر داده "
+        "داشته باشد، فایل جدید (name_p2، name_p3، …) خودکار ساخته می‌شود. "
+        "۰ = بدون محدودیت.",
+    ),
     "gsheet.url_ph": (
         "https://script.google.com/macros/s/.../exec",
         "https://script.google.com/macros/s/.../exec",
@@ -429,6 +438,14 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "Created Google Sheet “{name}”: {url}",
         "فایل گوگل شیت «{name}» ساخته شد: {url}",
     ),
+    "gsheet.synced": (
+        "Reconciled {n} sheet(s) with the local Excel file after reconnect",
+        "پس از برقراری اتصال، {n} شیت با فایل اکسل محلی کامل همگام شد",
+    ),
+    "gsheet.sync_old": (
+        "Full reconnect sync needs the updated receiver script. Replace the Apps Script code and deploy a new version.",
+        "همگام‌سازی کامل پس از قطعی اتصال نیاز به اسکریپت جدید گیرنده دارد. کد Apps Script را جایگزین و نسخهٔ جدید را Deploy کنید.",
+    ),
     "gsheet.outbox_saved": (
         "Google Sheets is unreachable; {n} row(s) queued on disk and will be retried",
         "گوگل شیت در دسترس نیست؛ {n} سطر روی دیسک در صف قرار گرفت و بعداً ارسال می‌شود",
@@ -466,12 +483,20 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "فایل در اکسل باز بود؛ برای ذخیره به‌صورت خودکار بسته شد: {path}",
     ),
     "excel.pending_locked": (
-        "Excel file is locked; {n} sample(s) queued until it can be saved",
-        "فایل اکسل قفل است؛ {n} نمونه در صف ذخیره باقی ماند",
+        "Excel file is locked; {n} sample(s) kept in a temporary file until it can be saved",
+        "فایل اکسل قفل است؛ {n} نمونه در یک فایل موقت نگه داشته شد تا بعداً ذخیره شود",
     ),
-    "excel.pending_lost": (
-        "{n} queued sample(s) could not be saved because the file stayed locked",
-        "{n} نمونه در صف به‌دلیل قفل ماندن فایل ذخیره نشد",
+    "excel.spool_saved": (
+        "{n} buffered sample(s) saved to {path}; they will be written automatically when the Excel file is free",
+        "{n} نمونهٔ بافر‌شده در {path} ذخیره شد؛ به‌محض آزاد شدن فایل اکسل خودکار نوشته می‌شوند",
+    ),
+    "excel.spool_restored": (
+        "{n} buffered sample(s) found in {path}; writing them back to Excel",
+        "{n} نمونهٔ بافر‌شده در {path} پیدا شد؛ در حال بازنویسی در اکسل",
+    ),
+    "excel.spool_error": (
+        "Could not write the temporary buffer {path}: {exc}",
+        "نوشتن فایل موقت {path} انجام نشد: {exc}",
     ),
     # ------------------------------------------------------------------ errors
     "err.title": ("Error", "خطا"),

@@ -658,6 +658,12 @@ class PlcDialog(QDialog):
         self.gsheet_url_edit.setPlaceholderText(t("gsheet.url_ph"))
         self.gsheet_token_edit = QLineEdit()
         self.gsheet_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.gsheet_max_spin = QSpinBox()
+        self.gsheet_max_spin.setRange(0, 1000000)
+        self.gsheet_max_spin.setSingleStep(1000)
+        self.gsheet_max_spin.setValue(0)
+        self.gsheet_max_spin.setSpecialValueText(t("storage.unlimited"))
+        self.gsheet_max_spin.setToolTip(t("gsheet.max_rows_hint"))
         self.gsheet_test_btn = QPushButton(t("gsheet.test"))
         self.gsheet_test_btn.clicked.connect(self._test_gsheet)
         url_row = QHBoxLayout()
@@ -665,6 +671,7 @@ class PlcDialog(QDialog):
         url_row.addWidget(self.gsheet_test_btn)
         form.addRow(t("gsheet.url"), url_row)
         form.addRow(t("gsheet.token"), self.gsheet_token_edit)
+        form.addRow(t("gsheet.max_rows"), self.gsheet_max_spin)
         layout.addLayout(form)
         layout.addWidget(_hint_label(t("gsheet.hint")))
         return group
@@ -714,6 +721,7 @@ class PlcDialog(QDialog):
         self.ms_check.setChecked(plc.storage.timestamp_ms)
         self.gsheet_url_edit.setText(plc.storage.gsheet_url)
         self.gsheet_token_edit.setText(plc.storage.gsheet_token)
+        self.gsheet_max_spin.setValue(plc.storage.gsheet_max_rows)
         mode_index = self.trigger_mode_combo.findData(plc.trigger_mode)
         self.trigger_mode_combo.setCurrentIndex(max(0, mode_index))
         self._refresh_tags()
@@ -843,6 +851,7 @@ class PlcDialog(QDialog):
             file_pattern=self.pattern_edit.text().strip(),
             gsheet_url=self.gsheet_url_edit.text().strip(),
             gsheet_token=self.gsheet_token_edit.text(),
+            gsheet_max_rows=self.gsheet_max_spin.value(),
         )
         plc.tags = [Tag.from_dict(tg.to_dict()) for tg in self.tags]
         plc.triggers = [Trigger.from_dict(tg.to_dict()) for tg in self.triggers]
