@@ -26,6 +26,7 @@
  */
 
 var SECRET = 'CHANGE_ME';
+var RECEIVER_VERSION = '1.2.0';
 
 // Optional: write everything into one existing spreadsheet (paste its id).
 // Leave empty to create one Google Sheet per local Excel file automatically.
@@ -38,7 +39,7 @@ function doPost(e) {
     if (!e.postData) return reply(false, 'empty request');
     var data = JSON.parse(e.postData.contents);
     if (String(data.token) !== SECRET) return reply(false, 'forbidden');
-    if (data.ping) return reply(true, 'ok');
+    if (data.ping) return reply(true, 'ok', {receiver: RECEIVER_VERSION});
 
     lock.waitLock(30000);
 
@@ -148,6 +149,11 @@ function targetForWrite_(data) {
   var part = 0;
   if (SPREADSHEET_ID) {
     ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    if (isTrashed_(SPREADSHEET_ID)) {
+      throw new Error(
+        'SPREADSHEET_ID points to a deleted file. Update SPREADSHEET_ID and deploy a new version.'
+      );
+    }
     part = 0;
   } else {
     part = partCount_(file);
@@ -192,7 +198,9 @@ function totalDataRows_(ss) {
 function openPart_(file, n) {
   if (SPREADSHEET_ID) {
     try {
-      return SpreadsheetApp.openById(SPREADSHEET_ID);
+      var fixed = SpreadsheetApp.openById(SPREADSHEET_ID);
+      if (isTrashed_(SPREADSHEET_ID)) return null;
+      return fixed;
     } catch (err) {
       return null;
     }
@@ -202,11 +210,31 @@ function openPart_(file, n) {
   var id = props.getProperty(mapKey);
   if (!id) return null;
   try {
-    return SpreadsheetApp.openById(id);
+    var ss = SpreadsheetApp.openById(id);
+    // A file in Drive's trash can still be opened by id; treat it as gone
+    // so a fresh spreadsheet is created and the mirror stays visible.
+    if (isTrashed_(id)) {
+      props.deleteProperty(mapKey);
+      return null;
+    }
+    return ss;
   } catch (err) {
     // The file was deleted or is no longer accessible: forget it.
     props.deleteProperty(mapKey);
     return null;
+  }
+}
+
+function isTrashed_(id) {
+  try {
+    return DriveApp.getFileById(String(id)).isTrashed();
+  } catch (err) {
+    var message = String(err).toLowerCase();
+    if (message.indexOf('not found') >= 0 || message.indexOf('no item') >= 0) {
+      return true;
+    }
+    // Missing DriveApp authorization must not drop a healthy mapping.
+    return false;
   }
 }
 
@@ -316,6 +344,7 @@ function reply(ok, message, extra) {
     if (extra.created) body.created = true;
     if (extra.name) body.name = extra.name;
     if (extra.url) body.url = extra.url;
+    if (extra.receiver) body.receiver = extra.receiver;
     if (typeof extra.rows === 'number') body.rows = extra.rows;
     if (Array.isArray(extra.headers)) body.headers = extra.headers;
   }

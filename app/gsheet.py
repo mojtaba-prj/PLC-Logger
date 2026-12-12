@@ -176,7 +176,24 @@ def probe(url: str, token: str = "", timeout: float = 15.0) -> tuple[bool, str]:
     """Checks the deployment URL and secret without writing any data."""
     try:
         check_web_app_url(url)
-        post_json(url, {"token": token, "ping": True}, timeout)
+        text = post_json(url, {"token": token, "ping": True}, timeout)
+        version = ""
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            version = str(data.get("receiver") or "")
+        parts: tuple[int, ...] = ()
+        try:
+            parts = tuple(int(p) for p in version.split(".")[:3])
+            parts = parts + (0,) * (3 - len(parts))
+        except ValueError:
+            parts = ()
+        if not version:
+            return True, t("gsheet.test_old")
+        if parts and parts < (1, 2, 0):
+            return True, t("gsheet.test_old")
         return True, ""
     except GSheetError as exc:
         return False, str(exc)

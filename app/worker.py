@@ -47,8 +47,19 @@ def trigger_fired(
     names: list[str],
     mode: str,
 ) -> bool:
-    """True when the selected trigger bits have a new 0 → 1 edge."""
-    if prev is None or not states:
+    """True when the trigger condition for this sample is met.
+
+    ``any``/``all`` are edge modes: record once on a new 0 -> 1 edge.
+    ``on_any``/``on_all`` are level modes: record on every sample while
+    the selected bits stay high.
+    """
+    if not states:
+        return False
+    if mode == "on_any":
+        return any(states.get(name, False) for name in names)
+    if mode == "on_all":
+        return all(states.get(name, False) for name in names)
+    if prev is None:
         return False
     rising = any(value and not prev.get(name, False) for name, value in states.items())
     if mode == "all":

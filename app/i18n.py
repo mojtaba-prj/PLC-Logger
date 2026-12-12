@@ -312,6 +312,14 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "All triggers — record when all are high",
         "همه تریگرها — ثبت وقتی همه بالا هستند",
     ),
+    "trigger.mode_on_any": (
+        "One bit ON — record while any selected bit is high",
+        "یک بیت روشن — تا وقتی هر بیت انتخاب‌شده بالا است",
+    ),
+    "trigger.mode_on_all": (
+        "Several bits ON — record while all selected bits are high",
+        "چند بیت روشن — تا وقتی همهٔ بیت‌های انتخاب‌شده بالا هستند",
+    ),
     "trigger.add": ("Add trigger bit", "افزودن بیت تریگر"),
     "trigger.edit": ("Edit", "ویرایش"),
     "trigger.del": ("Delete", "حذف"),
@@ -329,21 +337,26 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "trigger.err_dup": ("Trigger name is duplicated.", "نام تریگر تکراری است."),
     "trigger.addr_hint": (
         "Bit address examples: DB1.DBX0.0 or M10.0 (S7), C:5 / DI:3 / HR:0.3 "
-        "(Modbus), OPC UA NodeId. Data is written on a 0 → 1 edge.",
+        "(Modbus), OPC UA NodeId. Edge modes write on a 0 → 1 edge; ON modes "
+        "write every sample while the bits stay high.",
         "نمونه آدرس بیت: DB1.DBX0.0 یا M10.0 (S7)، C:5 / DI:3 / HR:0.3 (Modbus) "
-        "یا NodeId در OPC UA. داده با لبه ۰ → ۱ نوشته می‌شود.",
+        "یا NodeId در OPC UA. حالت‌های لبه با لبه ۰ → ۱ می‌نویسند؛ حالت‌های روشن "
+        "تا وقتی بیت‌ها بالا هستند در هر نمونه می‌نویسند.",
     ),
     "trigger.hint": (
-        "The PLC is read on the schedule, but a row is written only when the selected "
-        "bit(s) have a rising edge (0 → 1). With “Any trigger”, each bit can record a "
-        "row; with “All triggers”, every bit must be high and the group must have just "
-        "risen. The first read after connecting only initializes the state. Choose a "
-        "schedule interval shorter than the pulse width. Empty list = record every sample.",
-        "PLC طبق زمان‌بندی خوانده می‌شود، اما سطر فقط وقتی نوشته می‌شود که بیت(های) "
-        "انتخابی لبه بالا رونده (۰ → ۱) داشته باشند. در حالت «هر تریگر»، بالا رفتن هر "
-        "بیت یک سطر ثبت می‌کند؛ در حالت «همه تریگرها» باید همه بالا باشند و گروه تازه "
-        "بالا رفته باشد. اولین خواندن پس از اتصال فقط وضعیت را مقداردهی می‌کند. بازه "
-        "زمان‌بندی را کوتاه‌تر از مدت پالس تریگر انتخاب کنید. فهرست خالی = ثبت همه نمونه‌ها.",
+        "The PLC is read on the schedule, but a row is written only when the trigger "
+        "condition holds. “Any trigger” / “All triggers” write once on a rising edge "
+        "(0 → 1); the first read after connecting only initializes the state. “One bit "
+        "ON” writes on every sample while at least one selected bit is high; “Several "
+        "bits ON” writes while all selected bits are high. For edge modes choose a "
+        "schedule interval shorter than the pulse width. Empty list = record every "
+        "sample.",
+        "PLC طبق زمان‌بندی خوانده می‌شود، اما سطر فقط وقتی نوشته می‌شود که شرط تریگر "
+        "برقرار باشد. «هر تریگر» و «همه تریگرها» فقط یک‌بار با لبه بالا رونده (۰ → ۱) "
+        "می‌نویسند؛ اولین خواندن پس از اتصال فقط وضعیت را مقداردهی می‌کند. «یک بیت روشن» "
+        "تا وقتی دست‌کم یک بیت انتخاب‌شده بالا است، و «چند بیت روشن» تا وقتی همه بیت‌ها "
+        "بالا هستند، در هر نمونه می‌نویسد. برای حالت‌های لبه، بازه زمان‌بندی را کوتاه‌تر "
+        "از مدت پالس انتخاب کنید. فهرست خالی = ثبت همه نمونه‌ها.",
     ),
     # ----------------------------------------------------------------- storage
     "storage.mode": ("Storage mode:", "حالت ذخیره:"),
@@ -398,6 +411,16 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "اتصال برقرار است — Web App توکن را پذیرفت و به فایل شیت دسترسی داشت.",
     ),
     "gsheet.test_fail": ("Connection failed: {exc}", "اتصال ناموفق بود: {exc}"),
+    "gsheet.test_old": (
+        "Connected, but the deployed receiver script is older than 1.2.0. "
+        "Replace the Apps Script code and deploy a new version "
+        "(Deploy → Manage deployments → Edit → Version: New version) to enable "
+        "reconnect sync, file rotation and deleted-file detection.",
+        "اتصال برقرار است، اما نسخهٔ Deployشدهٔ گیرنده قدیمی‌تر از ۱.۲.۰ است. کد "
+        "Apps Script را جایگزین و نسخهٔ جدید را Deploy کنید "
+        "(Deploy → Manage deployments → Edit → Version: New version) تا سینک پس از "
+        "قطعی، چرخش فایل و تشخیص فایل حذف‌شده فعال شود.",
+    ),
     "gsheet.test_no_url": (
         "Enter the web app /exec URL first.",
         "ابتدا آدرس /exec مربوط به Web App را وارد کنید.",

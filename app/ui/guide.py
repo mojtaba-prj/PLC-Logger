@@ -170,14 +170,17 @@ If the month has fewer days, its last day is used.</li>
 <div class="note">All schedules use the Tehran time zone. In monthly mode the app waits
 for the scheduled moment; <b>Read now</b> forces an extra sample at any time.</div>
 
-<h3>Trigger bits (record on rising edge)</h3>
+<h3>Trigger bits (edge or ON condition)</h3>
 <p>The PLC → <b>Trigger condition</b> tab lets you add one or more bit addresses. When the
-list is not empty, data rows are written only when a trigger has a rising edge (0 → 1);
-the schedule still defines how often the PLC is read. <b>Any trigger</b>: each bit can
-write a row. <b>All triggers</b>: every bit must be high and the group must have just
-risen. The first read after connecting only initializes the states, so data starts on the
-next real edge. Choose a schedule interval shorter than the trigger pulse width, otherwise
-a short pulse can be missed. An empty list records every scheduled sample as before.</p>
+list is not empty, data rows are written only when the trigger condition holds; the
+schedule still defines how often the PLC is read. <b>Any trigger</b>: each bit writes a
+row on its own rising edge (0 → 1). <b>All triggers</b>: every bit must be high and the
+group must have just risen. <b>One bit ON</b>: a row is written on every sample while at
+least one selected bit is high. <b>Several bits ON</b>: a row is written on every sample
+while all selected bits are high. In the two edge modes the first read after connecting
+only initializes the states, so data starts on the next real edge. Choose a schedule
+interval shorter than the trigger pulse width, otherwise a short pulse can be missed. An
+empty list records every scheduled sample as before.</p>
 <p>Use normal bit addresses: <code>DB1.DBX0.0</code> or <code>M10.0</code> (S7),
 <code>C:5</code>, <code>DI:3</code> or <code>HR:0.3</code> (Modbus), or the OPC UA
 NodeId. <b>Read now</b> always writes a sample immediately, even when trigger bits are
@@ -259,6 +262,10 @@ the authorizing account's Drive; share them if other people need access.</div>
 Deploy → Manage deployments → Edit → Version: New version. If the tag list changes after
 a tab already has data, that tab keeps its old headers; the next date tab starts with the
 current headers.</div>
+<div class="note">The receiver also checks Drive trash: if the remembered Google Sheet was
+deleted (moved to trash), the next write creates a fresh file automatically. That check
+uses DriveApp, so Google may ask you to authorize Drive access once after updating.
+Deleting the file permanently has the same effect.</div>
 <pre><code dir="ltr">/**
  * PLC Logger -> Google Sheets receiver (Apps Script).
  *
@@ -287,6 +294,7 @@ current headers.</div>
  */
 
 var SECRET = 'CHANGE_ME';
+var RECEIVER_VERSION = '1.2.0';
 
 // Optional: write everything into one existing spreadsheet (paste its id).
 // Leave empty to create one Google Sheet per local Excel file automatically.
@@ -299,7 +307,7 @@ function doPost(e) {
     if (!e.postData) return reply(false, 'empty request');
     var data = JSON.parse(e.postData.contents);
     if (String(data.token) !== SECRET) return reply(false, 'forbidden');
-    if (data.ping) return reply(true, 'ok');
+    if (data.ping) return reply(true, 'ok', {receiver: RECEIVER_VERSION});
 
     lock.waitLock(30000);
 
@@ -409,6 +417,11 @@ function targetForWrite_(data) {
   var part = 0;
   if (SPREADSHEET_ID) {
     ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    if (isTrashed_(SPREADSHEET_ID)) {
+      throw new Error(
+        'SPREADSHEET_ID points to a deleted file. Update SPREADSHEET_ID and deploy a new version.'
+      );
+    }
     part = 0;
   } else {
     part = partCount_(file);
@@ -453,7 +466,9 @@ function totalDataRows_(ss) {
 function openPart_(file, n) {
   if (SPREADSHEET_ID) {
     try {
-      return SpreadsheetApp.openById(SPREADSHEET_ID);
+      var fixed = SpreadsheetApp.openById(SPREADSHEET_ID);
+      if (isTrashed_(SPREADSHEET_ID)) return null;
+      return fixed;
     } catch (err) {
       return null;
     }
@@ -463,11 +478,31 @@ function openPart_(file, n) {
   var id = props.getProperty(mapKey);
   if (!id) return null;
   try {
-    return SpreadsheetApp.openById(id);
+    var ss = SpreadsheetApp.openById(id);
+    // A file in Drive's trash can still be opened by id; treat it as gone
+    // so a fresh spreadsheet is created and the mirror stays visible.
+    if (isTrashed_(id)) {
+      props.deleteProperty(mapKey);
+      return null;
+    }
+    return ss;
   } catch (err) {
     // The file was deleted or is no longer accessible: forget it.
     props.deleteProperty(mapKey);
     return null;
+  }
+}
+
+function isTrashed_(id) {
+  try {
+    return DriveApp.getFileById(String(id)).isTrashed();
+  } catch (err) {
+    var message = String(err).toLowerCase();
+    if (message.indexOf('not found') >= 0 || message.indexOf('no item') >= 0) {
+      return true;
+    }
+    // Missing DriveApp authorization must not drop a healthy mapping.
+    return false;
   }
 }
 
@@ -577,6 +612,7 @@ function reply(ok, message, extra) {
     if (extra.created) body.created = true;
     if (extra.name) body.name = extra.name;
     if (extra.url) body.url = extra.url;
+    if (extra.receiver) body.receiver = extra.receiver;
     if (typeof extra.rows === 'number') body.rows = extra.rows;
     if (Array.isArray(extra.headers)) body.headers = extra.headers;
   }
@@ -786,14 +822,17 @@ PLC و شبکه هستند؛ مقداری انتخاب کنید که دستگا�
 <div class="note">همه زمان‌ها به وقت تهران هستند. در حالت ماهانه برنامه تا لحظه مقرر
 صبر می‌کند؛ دکمه <b>خواندن فوری</b> در هر زمان یک نمونه اضافه می‌گیرد.</div>
 
-<h3>بیت‌های تریگر (ثبت با لبه بالا رونده)</h3>
+<h3>بیت‌های تریگر (لبه یا شرط روشن بودن)</h3>
 <p>در تب <b>شرط تریگر</b> پنجره PLC می‌توانید یک یا چند آدرس بیت اضافه کنید. تا وقتی
 فهرست خالی است همه نمونه‌های زمان‌بندی‌شده ثبت می‌شوند؛ به‌محض افزودن بیت، سطر فقط
-وقتی نوشته می‌شود که تریگر لبه بالا رونده (۰ → ۱) داشته باشد. زمان‌بندی همچنان تعیین
-می‌کند PLC هر چند وقت خوانده شود. <b>هر تریگر</b>: بالا رفتن هر بیت یک سطر ثبت می‌کند.
-<b>همه تریگرها</b>: باید همه بیت‌ها بالا باشند و گروه تازه بالا رفته باشد. اولین خواندن
-پس از اتصال فقط وضعیت را مقداردهی می‌کند و ثبت از لبه واقعی بعدی شروع می‌شود. بازه
-زمان‌بندی را کوتاه‌تر از مدت پالس تریگر انتخاب کنید تا پالس‌های کوتاه از دست نروند.</p>
+وقتی نوشته می‌شود که شرط تریگر برقرار باشد. زمان‌بندی همچنان تعیین می‌کند PLC هر چند
+وقت خوانده شود. <b>هر تریگر</b>: بالا رفتن هر بیت یک سطر ثبت می‌کند. <b>همه تریگرها</b>:
+باید همه بیت‌ها بالا باشند و گروه تازه بالا رفته باشد. <b>یک بیت روشن</b>: تا وقتی
+دست‌کم یک بیت انتخاب‌شده بالا است، در هر نمونه یک سطر ثبت می‌شود. <b>چند بیت روشن</b>:
+تا وقتی همه بیت‌های انتخاب‌شده بالا هستند، در هر نمونه یک سطر ثبت می‌شود. در دو حالت
+لبه، اولین خواندن پس از اتصال فقط وضعیت را مقداردهی می‌کند و ثبت از لبه واقعی بعدی
+شروع می‌شود. بازه زمان‌بندی را کوتاه‌تر از مدت پالس تریگر انتخاب کنید تا پالس‌های
+کوتاه از دست نروند.</p>
 <p>آدرس‌ها همان آدرس بیت‌های معمولی هستند: <code>DB1.DBX0.0</code> یا <code>M10.0</code>
 برای S7، <code>C:5</code>، <code>DI:3</code> یا <code>HR:0.3</code> برای Modbus و
 NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همیشه بلافاصله یک نمونه در اکسل ثبت
@@ -874,6 +913,10 @@ API نیازی نیست: یک بار گیرنده را منتشر کنید و آ
 Version: New version نسخهٔ جدید منتشر کنید. اگر فهرست تگ‌ها بعد از پرشدن یک شیت تغییر
 کند، همان شیت سرستون‌های قبلی را نگه می‌دارد؛ شیت تاریخ بعدی با سرستون‌های جدید ساخته
 می‌شود.</div>
+<div class="note">گیرنده سطل زبالهٔ Drive را هم بررسی می‌کند: اگر Google Sheet به‌خاطر
+سپرده‌شده حذف شده باشد، در نوشتن بعدی خودکار فایل تازه ساخته می‌شود. این بررسی از
+DriveApp استفاده می‌کند، بنابراین گوگل ممکن است پس از به‌روزرسانی یک‌بار اجازهٔ دسترسی
+Drive بخواهد. حذف کامل فایل هم همین نتیجه را دارد.</div>
 <pre><code dir="ltr">/**
  * PLC Logger -> Google Sheets receiver (Apps Script).
  *
@@ -902,6 +945,7 @@ Version: New version نسخهٔ جدید منتشر کنید. اگر فهرست 
  */
 
 var SECRET = 'CHANGE_ME';
+var RECEIVER_VERSION = '1.2.0';
 
 // Optional: write everything into one existing spreadsheet (paste its id).
 // Leave empty to create one Google Sheet per local Excel file automatically.
@@ -914,7 +958,7 @@ function doPost(e) {
     if (!e.postData) return reply(false, 'empty request');
     var data = JSON.parse(e.postData.contents);
     if (String(data.token) !== SECRET) return reply(false, 'forbidden');
-    if (data.ping) return reply(true, 'ok');
+    if (data.ping) return reply(true, 'ok', {receiver: RECEIVER_VERSION});
 
     lock.waitLock(30000);
 
@@ -1024,6 +1068,11 @@ function targetForWrite_(data) {
   var part = 0;
   if (SPREADSHEET_ID) {
     ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    if (isTrashed_(SPREADSHEET_ID)) {
+      throw new Error(
+        'SPREADSHEET_ID points to a deleted file. Update SPREADSHEET_ID and deploy a new version.'
+      );
+    }
     part = 0;
   } else {
     part = partCount_(file);
@@ -1068,7 +1117,9 @@ function totalDataRows_(ss) {
 function openPart_(file, n) {
   if (SPREADSHEET_ID) {
     try {
-      return SpreadsheetApp.openById(SPREADSHEET_ID);
+      var fixed = SpreadsheetApp.openById(SPREADSHEET_ID);
+      if (isTrashed_(SPREADSHEET_ID)) return null;
+      return fixed;
     } catch (err) {
       return null;
     }
@@ -1078,11 +1129,31 @@ function openPart_(file, n) {
   var id = props.getProperty(mapKey);
   if (!id) return null;
   try {
-    return SpreadsheetApp.openById(id);
+    var ss = SpreadsheetApp.openById(id);
+    // A file in Drive's trash can still be opened by id; treat it as gone
+    // so a fresh spreadsheet is created and the mirror stays visible.
+    if (isTrashed_(id)) {
+      props.deleteProperty(mapKey);
+      return null;
+    }
+    return ss;
   } catch (err) {
     // The file was deleted or is no longer accessible: forget it.
     props.deleteProperty(mapKey);
     return null;
+  }
+}
+
+function isTrashed_(id) {
+  try {
+    return DriveApp.getFileById(String(id)).isTrashed();
+  } catch (err) {
+    var message = String(err).toLowerCase();
+    if (message.indexOf('not found') >= 0 || message.indexOf('no item') >= 0) {
+      return true;
+    }
+    // Missing DriveApp authorization must not drop a healthy mapping.
+    return false;
   }
 }
 
@@ -1192,6 +1263,7 @@ function reply(ok, message, extra) {
     if (extra.created) body.created = true;
     if (extra.name) body.name = extra.name;
     if (extra.url) body.url = extra.url;
+    if (extra.receiver) body.receiver = extra.receiver;
     if (typeof extra.rows === 'number') body.rows = extra.rows;
     if (Array.isArray(extra.headers)) body.headers = extra.headers;
   }

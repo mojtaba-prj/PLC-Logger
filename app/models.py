@@ -28,7 +28,7 @@ S7_DTYPES = ["Bool", "Byte", "Int", "Word", "DInt", "DWord", "Real", "String"]
 STRING_MAX_LEN = 254
 MODBUS_ORDERS = ("ABCD", "BADC", "CDAB", "DCBA")
 SCHEDULE_MODES = ("seconds", "minutes", "hours", "days", "monthly")
-TRIGGER_MODES = ("any", "all")
+TRIGGER_MODES = ("any", "all", "on_any", "on_all")
 _UNIT_SECONDS = {"seconds": 1.0, "minutes": 60.0, "hours": 3600.0, "days": 86400.0}
 
 

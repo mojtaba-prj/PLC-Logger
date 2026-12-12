@@ -517,6 +517,8 @@ class PlcDialog(QDialog):
         self.trigger_mode_combo = QComboBox()
         self.trigger_mode_combo.addItem(t("trigger.mode_any"), "any")
         self.trigger_mode_combo.addItem(t("trigger.mode_all"), "all")
+        self.trigger_mode_combo.addItem(t("trigger.mode_on_any"), "on_any")
+        self.trigger_mode_combo.addItem(t("trigger.mode_on_all"), "on_all")
         self.trigger_mode_combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
@@ -925,7 +927,10 @@ class PlcDialog(QDialog):
         self.gsheet_test_btn.setEnabled(True)
         self.gsheet_test_btn.setText(t("gsheet.test"))
         if ok:
-            QMessageBox.information(self, t("gsheet.group"), t("gsheet.test_ok"))
+            if msg:
+                QMessageBox.warning(self, t("gsheet.group"), msg)
+            else:
+                QMessageBox.information(self, t("gsheet.group"), t("gsheet.test_ok"))
         else:
             QMessageBox.warning(
                 self, t("gsheet.group"), t("gsheet.test_fail", exc=msg)

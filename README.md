@@ -49,7 +49,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - **Flexible scheduling** — seconds (down to 0.1 s, network permitting), minutes, hours, days, or monthly at a chosen day and time in the selected calendar.
 - **Tag scaling** — per tag name, address, data type, unit, scale and offset (`value × scale + offset`).
 - **String (text) tags** — read text values with a per-tag max length: OPC UA text nodes, Siemens String from byte addresses (`DBB`/`MB`/`IB`/`QB`) or UTF-8 text from Modbus `HR`/`IR` registers. Text is stored as-is in Excel and Google Sheets; a positive deadband writes only when the text changes.
-- **Rising-edge triggers** — one or more trigger bits (Bool) per PLC; sample only when a trigger fires (`ANY` / `ALL` modes).
+- **Trigger conditions** — one or more trigger bits (Bool) per PLC; record on a rising edge (`ANY` / `ALL`) or continuously while bits stay on (`One bit ON` / `Several bits ON`).
 - **Per-tag deadband** — write a row only when values actually change by more than the configured amount.
 - **Industrial timestamps & quality** — local time in the selected calendar, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration.
 - **Selectable calendar** — Jalali (Shamsi), Gregorian (Miladi) or Hijri (Qamari) from Settings → Calendar; applies to Excel dates, sheet and file names, history filters and reports. UTC columns never change.
@@ -76,7 +76,7 @@ For OPC UA security, a self-signed client certificate is created in `%APPDATA%\P
 ## How sampling works
 
 1. The worker connects and then wakes up on the PLC's schedule.
-2. If the PLC has triggers, the trigger bits are read first. A sample is taken only on a rising edge (off → on), respecting `ANY` / `ALL`.
+2. If the PLC has triggers, the trigger bits are read first. A sample is taken only when the trigger condition holds: on a rising edge (off → on) for `ANY` / `ALL`, or on every scheduled read while at least one (`One bit ON`) or all (`Several bits ON`) selected bits are high.
 3. All tags are read. Failed tag reads mark the sample as `Uncertain`; a failed connection marks the PLC as down and schedules a retry.
 4. Values are scaled, the deadband is evaluated (scheduled mode only), and the row is written to Excel and optionally pushed to Google Sheets.
 5. Any read failure that produces an exception is logged to the communication history and, if enabled, shown as a tray notification.
@@ -311,7 +311,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **زمان‌بندی انعطاف‌پذیر:** ثانیه (تا ۰٫۱ ثانیه بسته به شبکه)، دقیقه، ساعت، روز، یا ماهانه در روز و ساعت مشخص بر اساس تقویم انتخابی.
 - **مقیاس‌گذاری تگ:** نام، آدرس، نوع داده، واحد، ضریب و آفست (`مقدار × ضریب + آفست`).
 - **تگ متنی (String):** خواندن متن با حداکثر طول مشخص برای هر تگ: گرهٔ متنی OPC UA، رشتهٔ Siemens در آدرس بایتی (`DBB`/`MB`/`IB`/`QB`) یا متن UTF-8 از رجیسترهای `HR`/`IR` در Modbus. متن بدون تغییر در اکسل و Google Sheets ذخیره می‌شود و باند مردهٔ مثبت یعنی ثبت فقط هنگام تغییر متن.
-- **تریگر لبهٔ بالا رونده:** یک یا چند بیت Bool؛ نمونه فقط با فعال‌شدن تریگر ثبت می‌شود (حالت ANY / ALL).
+- **شرط تریگر:** یک یا چند بیت Bool؛ ثبت با لبهٔ بالا رونده (ANY / ALL) یا به‌صورت پیوسته تا وقتی بیت‌ها روشن می‌مانند (یک بیت روشن / چند بیت روشن).
 - **Deadband برای هر تگ:** ردیف فقط وقتی نوشته می‌شود که مقدار به‌اندازهٔ کافی تغییر کرده باشد.
 - **زمان استاندارد و کیفیت داده:** زمان محلی در تقویم انتخابی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی.
 - **تقویم انتخابی:** هجری شمسی، میلادی یا هجری قمری از مسیر تنظیمات ← تقویم؛ روی تاریخ در اکسل، نام فایل و شیت، فیلتر تاریخچه و گزارش‌ها اعمال می‌شود و ستون UTC تغییری نمی‌کند.
@@ -338,7 +338,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 ## نحوهٔ نمونه‌برداری
 
 1. اتصال برقرار و سپس طبق زمان‌بندی PLC بیدار می‌شود.
-2. اگر تریگر تعریف شده باشد، ابتدا بیت‌ها خوانده می‌شوند و فقط با لبهٔ بالا رونده (خاموش→روشن) نمونه ثبت می‌شود.
+2. اگر تریگر تعریف شده باشد، ابتدا بیت‌ها خوانده می‌شوند و نمونه فقط وقتی ثبت می‌شود که شرط تریگر برقرار باشد: با لبهٔ بالا رونده (خاموش→روشن) در حالت ANY / ALL، یا در هر خواندن زمان‌بندی‌شده تا وقتی دست‌کم یک بیت (یک بیت روشن) یا همهٔ بیت‌ها (چند بیت روشن) بالا هستند.
 3. همهٔ تگ‌ها خوانده می‌شوند؛ خطای خواندن تگ کیفیت را `Uncertain` و خطای اتصال PLC را «قطع» می‌کند و تلاش مجدد زمان‌بندی می‌شود.
 4. مقدارها مقیاس‌گذاری، Deadband بررسی و ردیف در اکسل (و در صورت تنظیم، Google Sheets) نوشته می‌شود.
 5. خطاها در تاریخچهٔ ارتباطات ثبت و در صورت فعال بودن به‌صورت اعلان سیستم نشان داده می‌شوند.
