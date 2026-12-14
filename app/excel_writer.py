@@ -22,6 +22,8 @@ from .models import PlcConfig, TEHRAN
 
 _INVALID_FS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _INVALID_SHEET = re.compile(r"[\[\]:*?/\\]")
+_MISSING_FILL = PatternFill("solid", fgColor="FFF3CD")
+_GAP_FILL = PatternFill("solid", fgColor="F8D7DA")
 _META_KEYS = ("excel.utc", "excel.seq", "excel.quality", "excel.note")
 _META_HEADERS = set()
 for _key in _META_KEYS:
@@ -412,7 +414,7 @@ class ExcelWriter:
         ws.column_dimensions["B"].width = 12
         for i in range(3, self._meta_start):
             ws.column_dimensions[get_column_letter(i)].width = 18
-        meta_widths = (22, 8, 11, 16)
+        meta_widths = (22, 8, 11, 30)
         for i, width in enumerate(meta_widths):
             ws.column_dimensions[get_column_letter(self._meta_start + i)].width = width
 
@@ -435,6 +437,18 @@ class ExcelWriter:
             row.append(None)
         row.extend([_utc_text(when), self._rows_in_sheet + 1, quality, note])
         self._ws.append(row)
+        row_idx = self._ws.max_row
+        if quality == "Gap":
+            for col in range(1, len(row) + 1):
+                self._ws.cell(row=row_idx, column=col).fill = _GAP_FILL
+        elif quality != "Good":
+            for col in range(3, self._meta_start):
+                cell = self._ws.cell(row=row_idx, column=col)
+                if cell.value is None:
+                    cell.fill = _MISSING_FILL
+            self._ws.cell(row=row_idx, column=self._meta_start + 2).fill = (
+                _MISSING_FILL
+            )
         self._rows_in_sheet += 1
         self._dirty = True
         self._unsaved.append((self._path, self._ws.title, row))

@@ -215,7 +215,9 @@ enable <b>milliseconds</b> if you need them.</li>
 <b>Note</b> column (gap duration). Quality is <code>Uncertain</code> when some tags could
 not be read or OPC UA returned a non-good StatusCode. After a disconnection a
 <code>Gap</code> row marks the outage; it is written when the connection returns, so
-trigger idle time is not counted. Older files gain these columns automatically on
+trigger idle time is not counted. Gap rows are filled light red; cells of tags that
+could not be read are filled light amber and the Note lists them. Older files gain
+these columns automatically on
 the next write; earlier rows stay blank.</li>
 <li><b>File name pattern</b>: in the PLC storage page you can set a custom file name,
 e.g. <code>{name}_{date}</code>. Available tokens: <code>{name}</code>,
@@ -642,6 +644,8 @@ rewritten from the local file.</div>
 works again. If <i>all</i> tags fail, the connection is considered broken and retried
 every <i>Retry interval</i>.</p>
 <p>Use <b>Read now</b> to take an immediate sample without waiting for the schedule.</p>
+<p>The live log shows the full date and time of every line in the selected calendar, so
+messages from yesterday or after a restart are easy to tell apart.</p>
 <p>The <b>Samples today</b> and per-PLC <b>Errors</b> counters are saved when the app quits
 (and every few seconds while running), so they survive a restart. Only the samples
 counter resets at the start of each new day in the selected calendar; error counters
@@ -653,6 +657,9 @@ configuration changes and storage problems in a local database. Filter by PLC an
 date range in the selected calendar (format <code>YYYY-MM-DD</code>, e.g.
 <code>1405-09-18</code> or <code>2026-12-09</code>), then export to Excel. The export
 contains an <i>Events</i> sheet and a per-PLC <i>Summary</i> sheet.</p>
+<p>The date range starts on the current day and moves to the new date automatically at
+midnight in the selected calendar. As soon as you change either date it stops following
+the clock; press <b>Today</b> (or clear the fields) to follow it again.</p>
 <p><b>Clear history</b> deletes all stored communication events after a confirmation.
 This cannot be undone but does not touch Excel files or the sample/error counters.</p>
 
@@ -662,6 +669,11 @@ This cannot be undone but does not touch Excel files or the sample/error counter
 <li>Right-click the tray icon to show the window, start/stop all, or quit.</li>
 <li>Enable <b>Start automatically with Windows</b> in Settings to run minimized at login.</li>
 <li>When a connection drops you get a tray notification (can be disabled per PLC).</li>
+<li><b>About</b> (top bar) shows the app version, developer email and the GitHub page.
+It also has a <b>Check for updates</b> button; enable <i>Check for updates on startup</i>
+in Settings to be told when a newer release exists. If the release includes an installer,
+the About window can download and start it; the app then closes so the installer can
+finish. Settings and data are kept.</li>
 </ul>
 
 <h2>11. Appearance, sleep, service and backups</h2>
@@ -868,7 +880,9 @@ NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همیشه بلا�
 <b>یادداشت</b> (مدت گپ). کیفیت وقتی <code>Uncertain</code> می‌شود که چند تگ خوانده
 نشوند یا OPC UA کد StatusCode غیر Good برگرداند. پس از قطعی، یک سطر <code>Gap</code>
 مدت قطعی را علامت می‌زند؛ این سطر هنگام بازگشت ارتباط نوشته می‌شود، بنابراین زمان
-انتظار تریگر جزو گپ حساب نمی‌شود. فایل‌های قدیمی در نخستین نوشتن بعدی این ستون‌ها را خودکار
+انتظار تریگر جزو گپ حساب نمی‌شود. ردیف‌های Gap قرمز روشن و خانه‌های تگ‌هایی که خوانده
+نشده‌اند زرد روشن رنگ می‌شوند و نام آن‌ها در ستون یادداشت می‌آید. فایل‌های قدیمی در
+نخستین نوشتن بعدی این ستون‌ها را خودکار
 می‌گیرند؛ سطرهای قبلی خالی می‌مانند.</li>
 <li><b>الگوی نام فایل</b>: در صفحه ذخیره‌سازی PLC می‌توانید نام فایل را دلخواه کنید؛
 مثلاً <code>{name}_{date}</code>. کلمات قابل استفاده: <code>{name}</code>،
@@ -1294,6 +1308,8 @@ function reply(ok, message, extra) {
 رد می‌شود. اگر <i>همه</i> تگ‌ها خطا بدهند، اتصال قطع تلقی شده و هر «فاصله تلاش مجدد»
 دوباره وصل می‌شود.</p>
 <p>با <b>خواندن فوری</b> بدون انتظار برای زمان‌بندی، یک نمونه فوری بگیرید.</p>
+<p>لاگ زنده تاریخ کامل و ساعت هر سطر را در تقویم انتخابی نشان می‌دهد تا پیام‌های
+دیروز یا پس از اجرای مجدد برنامه به‌راحتی از هم تشخیص داده شوند.</p>
 <p>شمارنده <b>نمونه‌های امروز</b> و ستون <b>خطاها</b> هنگام خروج از برنامه (و هر چند
 ثانیه حین اجرا) ذخیره می‌شوند و پس از اجرای مجدد باقی می‌مانند. فقط شمارنده نمونه‌ها
 در شروع هر روز جدید در تقویم انتخابی صفر می‌شود؛ شمارنده خطاها تجمعی می‌ماند.</p>
@@ -1304,6 +1320,9 @@ function reply(ok, message, extra) {
 <code>YYYY-MM-DD</code>، مثل <code>1405-09-18</code> یا <code>2026-12-09</code>)
 فیلتر کنید و خروجی اکسل بگیرید. فایل خروجی شامل شیت <i>رویدادها</i> و شیت <i>خلاصه</i>
 برای هر PLC است.</p>
+<p>بازه تاریخ با روز جاری شروع می‌شود و نیمه‌شب در تقویم انتخابی خودکار به روز جدید
+می‌رود. به‌محض تغییر هر یک از تاریخ‌ها، دنبال‌کردن ساعت متوقف می‌شود؛ هر دو فیلد را
+خالی کنید تا دوباره خودکار شود.</p>
 <p>دکمه <b>پاک کردن تاریخچه</b> پس از تأیید، همه رویدادهای ارتباطی ذخیره‌شده را حذف
 می‌کند. این عمل برگشت‌پذیر نیست اما به فایل‌های اکسل و شمارنده‌های نمونه/خطا کاری ندارد.</p>
 
@@ -1314,6 +1333,11 @@ function reply(ok, message, extra) {
 <li>در تنظیمات، <b>شروع خودکار با ویندوز</b> را فعال کنید تا برنامه در ورود به ویندوز
 به‌صورت Minimize اجرا شود.</li>
 <li>هنگام قطع ارتباط، اعلان سینی نمایش داده می‌شود (برای هر PLC قابل غیرفعال‌سازی است).</li>
+<li><b>درباره</b> (نوار بالا): نسخه برنامه، ایمیل توسعه‌دهنده و صفحه گیت‌هاب را نشان
+می‌دهد و دکمه <b>بررسی به‌روزرسانی</b> دارد. با فعال‌کردن <i>بررسی به‌روزرسانی در شروع</i>
+در تنظیمات، وجود نسخه جدید اطلاع داده می‌شود. اگر نسخه جدید فایل نصب داشته باشد،
+پنجره درباره آن را دانلود و اجرا می‌کند و برنامه برای تکمیل نصب بسته می‌شود؛ تنظیمات و
+داده‌ها حفظ می‌شوند.</li>
 </ul>
 
 <h2>۱۱. ظاهر، خواب سیستم، سرویس و پشتیبان‌گیری</h2>

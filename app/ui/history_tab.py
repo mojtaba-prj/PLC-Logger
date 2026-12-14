@@ -61,10 +61,16 @@ class HistoryTab(QWidget):
         self.store = store
         self._rows: list[tuple] = []
         self._summary: list[tuple] = []
+        self._auto_from = ""
+        self._auto_to = ""
         self._width_timer = QTimer(self)
         self._width_timer.setSingleShot(True)
         self._width_timer.setInterval(500)
         self._width_timer.timeout.connect(self._save_widths)
+        self._date_timer = QTimer(self)
+        self._date_timer.setInterval(60000)
+        self._date_timer.timeout.connect(self._refresh_default_range)
+        self._date_timer.start()
         self._build_ui()
         self.set_plcs(plcs)
         self._set_default_range()
@@ -152,8 +158,22 @@ class HistoryTab(QWidget):
         now = now_tehran()
         start = format_date(now - timedelta(days=7), calendar)
         end = format_date(now, calendar)
+        self._auto_from = start
+        self._auto_to = end
         self.from_edit.setText(start)
         self.to_edit.setText(end)
+
+    def _refresh_default_range(self) -> None:
+        calendar = self._calendar()
+        end = format_date(now_tehran(), calendar)
+        if not self._auto_to or end == self._auto_to:
+            return
+        untouched = (
+            self.from_edit.text().strip() in ("", self._auto_from)
+            and self.to_edit.text().strip() in ("", self._auto_to)
+        )
+        if untouched:
+            self._set_default_range()
 
     def reset_filters(self) -> None:
         self._set_default_range()

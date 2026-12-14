@@ -1108,10 +1108,13 @@ class SettingsDialog(QDialog):
         self.prevent_sleep_check.setChecked(self._settings.prevent_sleep)
         self.notify_check = QCheckBox(t("settings.notify"))
         self.notify_check.setChecked(self._settings.notifications)
+        self.update_check = QCheckBox(t("settings.check_updates"))
+        self.update_check.setChecked(self._settings.check_updates)
         layout.addWidget(self.autostart_check)
         layout.addWidget(self.autostart_min_check)
         layout.addWidget(self.prevent_sleep_check)
         layout.addWidget(self.notify_check)
+        layout.addWidget(self.update_check)
 
         layout.addWidget(self._build_backup_group())
         layout.addWidget(self._build_service_group())
@@ -1307,6 +1310,7 @@ class SettingsDialog(QDialog):
             theme=self.theme_combo.currentData(),
             calendar=self.cal_combo.currentData(),
             prevent_sleep=self.prevent_sleep_check.isChecked(),
+            check_updates=self.update_check.isChecked(),
             column_widths=self._settings.column_widths,
         )
 

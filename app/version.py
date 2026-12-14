@@ -1,0 +1,6 @@
+APP_VERSION = "1.4.0"
+APP_NAME = "PLC Logger"
+AUTHOR_NAME = "Mojtaba Hosseini"
+AUTHOR_EMAIL = "mojtaba71@gmail.com"
+GITHUB_URL = "https://github.com/mojtaba-prj/PLC-Logger"
+LICENSE_NAME = "MIT"

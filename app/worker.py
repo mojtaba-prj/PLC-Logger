@@ -297,7 +297,13 @@ class PlcWorker(QThread):
                 self._writer.append_gap(self._down_since, when)
                 self._log("warning", "connection", t("log.gap_closed", s=f"{gap_s:.0f}"))
                 self._down_since = None
-            self._writer.append(values, when, quality)
+            note = ""
+            if self._read_errors:
+                note = t(
+                    "excel.missing_tags",
+                    tags=", ".join(sorted(self._read_errors)),
+                )
+            self._writer.append(values, when, quality, note)
             self._last_published = dict(values)
         except Exception as exc:  # noqa: BLE001
             self._log("error", "storage", t("log.storage_failed", exc=exc))

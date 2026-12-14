@@ -14,6 +14,7 @@ _STRINGS: dict[str, tuple[str, str]] = {
     ),
     "app.settings": ("Settings", "تنظیمات"),
     "app.help": ("Guide", "راهنما"),
+    "app.about": ("About", "درباره"),
     "app.add_plc": ("Add PLC", "افزودن PLC"),
     "app.ready": ("Ready", "آماده"),
     "app.show_window": ("Show window", "نمایش پنجره"),
@@ -610,6 +611,10 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "Global notification when a PLC disconnects",
         "اعلان سراسری هنگام قطع ارتباط PLC ها",
     ),
+    "settings.check_updates": (
+        "Check GitHub for updates at startup",
+        "بررسی به‌روزرسانی از GitHub هنگام شروع",
+    ),
     "settings.hint": (
         "Closing the window keeps the app running in the system tray. "
         "Use Quit in the tray menu to exit completely.",
@@ -738,6 +743,58 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "excel.seq": ("Seq", "شماره نمونه"),
     "excel.quality": ("Quality", "کیفیت"),
     "excel.note": ("Note", "یادداشت"),
+    "excel.missing_tags": (
+        "Data not received: {tags}",
+        "داده دریافت نشد: {tags}",
+    ),
+    # ------------------------------------------------------- about / updates
+    "about.title": ("About PLC Logger", "درباره PLC Logger"),
+    "about.version": ("Version {version}", "نسخه {version}"),
+    "about.description": (
+        "Windows data logger for Siemens S7 and Modbus TCP PLCs, storing samples "
+        "in Excel and mirroring them to Google Sheets.",
+        "نرم‌افزار ثبت داده ویندوز برای PLC های Siemens S7 و Modbus TCP با ذخیره "
+        "در اکسل و همگام‌سازی با گوگل‌شیت.",
+    ),
+    "about.author": ("Developer: {name}", "توسعه‌دهنده: {name}"),
+    "about.license": ("License: {license}", "مجوز: {license}"),
+    "about.update_idle": (
+        "Press “Check for updates” to look for a newer version on GitHub.",
+        "برای جست‌وجوی نسخهٔ جدید در GitHub دکمهٔ «بررسی به‌روزرسانی» را بزنید.",
+    ),
+    "about.check": ("Check for updates", "بررسی به‌روزرسانی"),
+    "about.install": ("Download & install", "دانلود و نصب"),
+    "about.checking": ("Checking GitHub …", "در حال بررسی GitHub…"),
+    "about.up_to_date": (
+        "You are running the latest version ({version}).",
+        "شما آخرین نسخه ({version}) را اجرا می‌کنید.",
+    ),
+    "about.update_available": (
+        "Version {version} is available on GitHub.",
+        "نسخه {version} در GitHub موجود است.",
+    ),
+    "about.update_failed": (
+        "Could not check for updates: {exc}",
+        "بررسی به‌روزرسانی ناموفق بود: {exc}",
+    ),
+    "about.downloading": ("Downloading the installer …", "در حال دانلود نصب‌کننده…"),
+    "about.downloaded": (
+        "Installer saved to {path}.",
+        "نصب‌کننده در {path} ذخیره شد.",
+    ),
+    "about.download_failed": (
+        "Download failed: {exc}",
+        "دانلود ناموفق بود: {exc}",
+    ),
+    "about.install_confirm": (
+        "Version {version} will be installed and PLC Logger will close. Continue?",
+        "نسخه {version} نصب می‌شود و PLC Logger بسته خواهد شد. ادامه می‌دهید؟",
+    ),
+    "update.title": ("Update available", "به‌روزرسانی موجود است"),
+    "update.available": (
+        "PLC Logger {version} is available on GitHub. Open About to install it.",
+        "نسخه {version} در GitHub موجود است. برای نصب، پنجرهٔ «درباره» را باز کنید.",
+    ),
     # ------------------------------------------------------------------ report
     "report.events": ("Events", "رویدادها"),
     "report.summary": ("Summary", "خلاصه"),

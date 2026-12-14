@@ -51,13 +51,14 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - **String (text) tags** — read text values with a per-tag max length: OPC UA text nodes, Siemens String from byte addresses (`DBB`/`MB`/`IB`/`QB`) or UTF-8 text from Modbus `HR`/`IR` registers. Text is stored as-is in Excel and Google Sheets; a positive deadband writes only when the text changes.
 - **Trigger conditions** — one or more trigger bits (Bool) per PLC; record on a rising edge (`ANY` / `ALL`) or continuously while bits stay on (`One bit ON` / `Several bits ON`).
 - **Per-tag deadband** — write a row only when values actually change by more than the configured amount.
-- **Industrial timestamps & quality** — local time in the selected calendar, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration.
+- **Industrial timestamps & quality** — local time in the selected calendar, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration. Gap rows are filled light red, and cells of tags that could not be read are filled light amber with the tag names listed in the Note column.
 - **Selectable calendar** — Jalali (Shamsi), Gregorian (Miladi) or Hijri (Qamari) from Settings → Calendar; applies to Excel dates, sheet and file names, history filters and reports. UTC columns never change.
 - **Excel storage** — monthly / daily / single-file modes, sheet rotation by row count, file rotation by size, custom file-name patterns, atomic saves, safe handling of files opened in Excel.
 - **Google Sheets live mirroring** — the Apps Script receiver auto-creates a Google Sheet named after each local Excel file and appends rows to it, rotating to a new part file (`_p2`, `_p3`, …) when an optional max-rows limit is reached; a persistent JSONL outbox (50 MB cap) queues everything while offline and flushes automatically on reconnect or next startup, followed by a full Excel-to-sheet reconciliation.
 - **Communication history** — SQLite event log (info / warning / error) with filtering, per-PLC filters, and Excel report export.
 - **Persistent counters** — "samples today" (resets at midnight) and per-PLC error counts survive restarts.
-- **Bilingual Fluent-style UI** — English and Persian (RTL), light and dark themes, system tray, disconnect notifications.
+- **Bilingual Fluent-style UI** — English and Persian (RTL), light and dark themes, system tray, disconnect notifications. The live log shows the full date and time of each line, and the history date range advances automatically at midnight until you edit it.
+- **About & updates** — an About window with version, developer email and GitHub link; it can check GitHub for a newer release, download the installer and start it. Startup checks are optional in Settings.
 - **Operations** — optional Windows service mode, autostart with Windows, prevent-sleep option, and full configuration backup/restore as a `.zip`.
 
 ## Supported connections
@@ -313,13 +314,14 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **تگ متنی (String):** خواندن متن با حداکثر طول مشخص برای هر تگ: گرهٔ متنی OPC UA، رشتهٔ Siemens در آدرس بایتی (`DBB`/`MB`/`IB`/`QB`) یا متن UTF-8 از رجیسترهای `HR`/`IR` در Modbus. متن بدون تغییر در اکسل و Google Sheets ذخیره می‌شود و باند مردهٔ مثبت یعنی ثبت فقط هنگام تغییر متن.
 - **شرط تریگر:** یک یا چند بیت Bool؛ ثبت با لبهٔ بالا رونده (ANY / ALL) یا به‌صورت پیوسته تا وقتی بیت‌ها روشن می‌مانند (یک بیت روشن / چند بیت روشن).
 - **Deadband برای هر تگ:** ردیف فقط وقتی نوشته می‌شود که مقدار به‌اندازهٔ کافی تغییر کرده باشد.
-- **زمان استاندارد و کیفیت داده:** زمان محلی در تقویم انتخابی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی.
+- **زمان استاندارد و کیفیت داده:** زمان محلی در تقویم انتخابی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی. ردیف‌های Gap قرمز روشن و خانه‌های تگ‌هایی که خوانده نشده‌اند زرد روشن رنگ می‌شوند و نام آن‌ها در ستون یادداشت می‌آید.
 - **تقویم انتخابی:** هجری شمسی، میلادی یا هجری قمری از مسیر تنظیمات ← تقویم؛ روی تاریخ در اکسل، نام فایل و شیت، فیلتر تاریخچه و گزارش‌ها اعمال می‌شود و ستون UTC تغییری نمی‌کند.
 - **ذخیره در اکسل:** حالت ماهانه/روزانه/تک‌فایل، چرخش شیت بر اساس تعداد ردیف، چرخش فایل بر اساس حجم، الگوی نام دلخواه، ذخیرهٔ اتمیک و رفتار امن وقتی فایل در Excel باز است.
 - **آینهٔ Google Sheets:** گیرندهٔ Apps Script برای هر فایل اکسل محلی یک Google Sheet هم‌نام می‌سازد و ردیف‌ها را به آن اضافه می‌کند؛ با رسیدن به سقف سطر اختیاری، فایل بعدی (`_p2`، `_p3`، …) ساخته می‌شود. صف پایدار JSONL (سقف ۵۰ مگابایت) هنگام قطعی اینترنت و تخلیهٔ خودکار پس از اتصال یا در شروع بعدی، به‌همراه سینک کامل فایل اکسل با شیت.
 - **تاریخچهٔ ارتباطات:** پایگاه SQLite با فیلتر PLC/سطح/بازهٔ زمانی و خروجی گزارش اکسل.
 - **شمارنده‌های ماندگار:** «نمونه‌های امروز» (ریست روزانه) و تعداد خطای هر PLC پس از بستن برنامه حفظ می‌شوند.
-- **رابط دوزبانه:** انگلیسی/فارسی راست‌به‌چپ، تم روشن و تاریک، سینی سیستم و اعلان قطعی.
+- **رابط دوزبانه:** انگلیسی/فارسی راست‌به‌چپ، تم روشن و تاریک، سینی سیستم و اعلان قطعی. لاگ زنده تاریخ کامل و ساعت هر سطر را نشان می‌دهد و بازهٔ تاریخ در تاریخچه تا زمانی که تغییر نکرده باشد، نیمه‌شب خودکار به روز جدید می‌رود.
+- **درباره و به‌روزرسانی:** پنجرهٔ «درباره» با نسخه، ایمیل توسعه‌دهنده و لینک گیت‌هاب؛ بررسی نسخه جدید در گیت‌هاب، دانلود فایل نصب و اجرای آن. بررسی خودکار در شروع اجرا از تنظیمات قابل خاموش‌کردن است.
 - **قابلیت‌های عملیاتی:** اجرا به‌صورت سرویس ویندوز، اجرا هنگام بالا آمدن ویندوز، جلوگیری از خواب سیستم و پشتیبان‌گیری/بازیابی کامل تنظیمات.
 
 ## اتصال‌های پشتیبانی‌شده

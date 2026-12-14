@@ -40,6 +40,7 @@ from ..models import CONN_SIM, PlcConfig, conn_label, describe_schedule, now_teh
 from ..power import prevent_sleep
 from ..store import DB_PATH, default_data_root
 from ..worker import PlcWorker
+from .about_dialog import AboutDialog, CheckThread
 from .dialogs import PlcDialog, SettingsDialog
 from .guide import GuideDialog
 from .history_tab import HistoryTab
@@ -87,6 +88,8 @@ class MainWindow(QMainWindow):
         self._really_quit = False
         self._tray_hint_shown = False
         self._smoke = False
+        self._update_thread = None
+        self._update_seen: set[str] = set()
         self.tray: QSystemTrayIcon | None = None
         self._width_timer = QTimer(self)
         self._width_timer.setSingleShot(True)
@@ -114,6 +117,8 @@ class MainWindow(QMainWindow):
         self.db.add("", "PLC Logger", "info", "app", t("log.app_started"))
         self._log_line("SYS", t("log.app_started"), "info")
         QTimer.singleShot(400, self._autostart_workers)
+        if store.settings.check_updates:
+            QTimer.singleShot(3500, self._check_updates)
 
     # ---------------------------------------------------------------------- UI
     def _build_ui(self) -> None:
@@ -134,13 +139,16 @@ class MainWindow(QMainWindow):
         header.addStretch(1)
         self.btn_help = QPushButton(t("app.help"))
         self.btn_settings = QPushButton(t("app.settings"))
+        self.btn_about = QPushButton(t("app.about"))
         self.btn_add = QPushButton(t("app.add_plc"))
         self.btn_add.setObjectName("Primary")
         self.btn_help.clicked.connect(self._open_guide)
         self.btn_settings.clicked.connect(self._open_settings)
+        self.btn_about.clicked.connect(self._open_about)
         self.btn_add.clicked.connect(self._add_plc)
         header.addWidget(self.btn_help)
         header.addWidget(self.btn_settings)
+        header.addWidget(self.btn_about)
         header.addWidget(self.btn_add)
         root.addLayout(header)
 
@@ -520,11 +528,13 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------------- actions
     def _log_line(self, source: str, message: str, level: str = "info") -> None:
-        ts = now_tehran().strftime("%H:%M:%S")
+        now = now_tehran()
+        ts = now.strftime("%H:%M:%S")
+        day = format_date(now, self.store.settings.calendar)
         tag = {"info": "INFO", "success": "OK", "warning": "WARN", "error": "ERR"}.get(
             level, "INFO"
         )
-        self.log_view.appendPlainText(f"[{ts}] [{tag}] [{source}] {message}")
+        self.log_view.appendPlainText(f"[{day} {ts}] [{tag}] [{source}] {message}")
 
     def _notify(self, title: str, message: str, warning: bool = False) -> None:
         if self.tray is None:
@@ -678,6 +688,29 @@ class MainWindow(QMainWindow):
 
     def _open_guide(self) -> None:
         GuideDialog(self).exec()
+
+    def _open_about(self) -> None:
+        AboutDialog(self).exec()
+
+    def _check_updates(self) -> None:
+        if self._update_thread is not None and self._update_thread.isRunning():
+            return
+        thread = CheckThread(self)
+        thread.done.connect(self._on_update_checked)
+        thread.finished.connect(thread.deleteLater)
+        self._update_thread = thread
+        thread.start()
+
+    def _on_update_checked(self, release, _error: str) -> None:
+        self._update_thread = None
+        if release is None or release.version in self._update_seen:
+            return
+        self._update_seen.add(release.version)
+        message = t("update.available", version=release.version)
+        self.db.add("", "PLC Logger", "info", "update", message)
+        self._log_line("SYS", message, "warning")
+        if self.store.settings.notifications:
+            self._notify(t("update.title"), message)
 
     def _open_settings(self) -> None:
         old_settings = self.store.settings

@@ -401,6 +401,7 @@ class Settings:
     theme: str = "light"
     calendar: str = "jalali"
     prevent_sleep: bool = False
+    check_updates: bool = True
     column_widths: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -414,6 +415,7 @@ class Settings:
             "theme": self.theme,
             "calendar": self.calendar,
             "prevent_sleep": self.prevent_sleep,
+            "check_updates": self.check_updates,
             "column_widths": self.column_widths,
         }
 
@@ -442,5 +444,6 @@ class Settings:
             theme="dark" if str(d.get("theme") or "light").lower() == "dark" else "light",
             calendar=cal,
             prevent_sleep=_bool(d.get("prevent_sleep"), False),
+            check_updates=_bool(d.get("check_updates"), True),
             column_widths=clean_widths,
         )
