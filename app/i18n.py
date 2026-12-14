@@ -777,6 +777,12 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "Could not check for updates: {exc}",
         "بررسی به‌روزرسانی ناموفق بود: {exc}",
     ),
+    "about.update_ssl": (
+        "The HTTPS certificate could not be verified. Check the Windows date and "
+        "time, VPN/proxy, or antivirus HTTPS inspection, then try again.",
+        "گواهی HTTPS تأیید نشد. تاریخ و ساعت ویندوز، VPN/پروکسی یا بازرسی HTTPS "
+        "آنتی‌ویروس را بررسی و دوباره تلاش کنید.",
+    ),
     "about.downloading": ("Downloading the installer …", "در حال دانلود نصب‌کننده…"),
     "about.downloaded": (
         "Installer saved to {path}.",

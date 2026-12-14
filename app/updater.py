@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from .net import ssl_context
 from .version import GITHUB_URL
 
 _API_URL = "https://api.github.com/repos/mojtaba-prj/PLC-Logger/releases/latest"
@@ -52,7 +53,9 @@ def _request(url: str, timeout: float) -> urllib.request.Request:
 def check_latest(current: str, timeout: float = 8.0) -> Optional[Release]:
     """Returns the newest release when it is newer than *current*."""
     try:
-        with urllib.request.urlopen(_request(_API_URL, timeout), timeout=timeout) as r:
+        with urllib.request.urlopen(
+            _request(_API_URL, timeout), timeout=timeout, context=ssl_context()
+        ) as r:
             data = json.load(r)
     except urllib.error.HTTPError as exc:
         raise UpdateError(f"GitHub returned HTTP {exc.code}") from exc
@@ -92,7 +95,9 @@ def download_installer(release: Release, timeout: float = 120.0) -> Path:
     tmp = dest.with_suffix(".part")
     try:
         with urllib.request.urlopen(
-            _request(release.installer_url, timeout), timeout=timeout
+            _request(release.installer_url, timeout),
+            timeout=timeout,
+            context=ssl_context(),
         ) as src, open(tmp, "wb") as out:
             while True:
                 chunk = src.read(262144)

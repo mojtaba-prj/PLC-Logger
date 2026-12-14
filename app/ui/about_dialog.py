@@ -115,11 +115,20 @@ class AboutDialog(QDialog):
         self._check_thread = thread
         thread.start()
 
+    def _error_text(self, prefix: str, error: str) -> str:
+        if "CERTIFICATE_VERIFY_FAILED" in error.upper():
+            self.status_label.setToolTip(error)
+            return t("about.update_ssl")
+        self.status_label.setToolTip("")
+        return t(prefix, exc=error)
+
     def _on_checked(self, release: Release | None, error: str) -> None:
         self._check_thread = None
         self.check_btn.setEnabled(True)
         if error:
-            self.status_label.setText(t("about.update_failed", exc=error))
+            self.status_label.setText(
+                self._error_text("about.update_failed", error)
+            )
             return
         if release is None:
             self.status_label.setText(
@@ -152,7 +161,9 @@ class AboutDialog(QDialog):
         self.check_btn.setEnabled(True)
         self.install_btn.setEnabled(True)
         if error or not path:
-            self.status_label.setText(t("about.download_failed", exc=error))
+            self.status_label.setText(
+                self._error_text("about.download_failed", error)
+            )
             return
         version = self._release.version if self._release else ""
         if (

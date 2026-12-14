@@ -15,6 +15,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
 from .i18n import t
+from .net import ssl_context
 
 _MAX_BATCH = 100
 _QUEUE_LIMIT = 2000
@@ -69,7 +70,9 @@ class _RedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(
-    _RedirectHandler(), urllib.request.HTTPCookieProcessor(CookieJar())
+    _RedirectHandler(),
+    urllib.request.HTTPSHandler(context=ssl_context()),
+    urllib.request.HTTPCookieProcessor(CookieJar()),
 )
 
 
