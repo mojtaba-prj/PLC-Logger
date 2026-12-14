@@ -99,7 +99,7 @@ Every data row contains:
 
 - **Good** — all tags read with a good status.
 - **Uncertain** — at least one tag read failed or returned a non-good OPC UA status; the rest of the row is still valid.
-- **Gap** — an explicit marker row written when the connection comes back: it records how long the PLC was unreachable, then normal logging continues. Because suppressed samples (deadband) have dedicated rows too, a gap row never hides missing data.
+- **Gap** — an explicit marker row written when the connection comes back: it records how long the PLC was unreachable, then normal logging continues. The outage ends at reconnection, so with trigger conditions the idle time until the next trigger edge is not counted as a gap. Because suppressed samples (deadband) have dedicated rows too, a gap row never hides missing data.
 
 Older Excel files are upgraded automatically on the next write: missing meta columns and new tags are appended in place, and existing rows are left untouched.
 
@@ -353,7 +353,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **Quality:** `Good` (همه‌چیز سالم)، `Uncertain` (خطای خواندن یک یا چند تگ)، `Gap` (ردیف نشانگر قطعی).
 - **Note:** در ردیف Gap مدت قطعی نوشته می‌شود (مثل `gap 95s`).
 
-ردیف Gap هنگام بازگشت ارتباط نوشته می‌شود تا هیچ بازهٔ گم‌شده‌ای در لاگ پنهان نماند. فایل‌های اکسل قدیمی هنگام نوشتن بعدی به‌طور خودکار ارتقا می‌یابند: ستون‌های جدید و تگ‌های تازه در جای مناسب اضافه می‌شوند و ردیف‌های قبلی دست نمی‌خورند.
+ردیف Gap هنگام بازگشت ارتباط نوشته می‌شود تا هیچ بازهٔ گم‌شده‌ای در لاگ پنهان نماند. پایان قطعی همان لحظهٔ برقراری مجدد است؛ بنابراین در حالت تریگر، زمان انتظار تا فعال‌شدن تریگر بعدی جزو Gap حساب نمی‌شود. فایل‌های اکسل قدیمی هنگام نوشتن بعدی به‌طور خودکار ارتقا می‌یابند: ستون‌های جدید و تگ‌های تازه در جای مناسب اضافه می‌شوند و ردیف‌های قبلی دست نمی‌خورند.
 
 ## Deadband (ثبت استثنا)
 

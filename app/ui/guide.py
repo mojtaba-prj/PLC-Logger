@@ -214,7 +214,8 @@ enable <b>milliseconds</b> if you need them.</li>
 <b>Quality</b> flag (<code>Good</code>, <code>Uncertain</code> or <code>Gap</code>) and a
 <b>Note</b> column (gap duration). Quality is <code>Uncertain</code> when some tags could
 not be read or OPC UA returned a non-good StatusCode. After a disconnection a
-<code>Gap</code> row marks the outage. Older files gain these columns automatically on
+<code>Gap</code> row marks the outage; it is written when the connection returns, so
+trigger idle time is not counted. Older files gain these columns automatically on
 the next write; earlier rows stay blank.</li>
 <li><b>File name pattern</b>: in the PLC storage page you can set a custom file name,
 e.g. <code>{name}_{date}</code>. Available tokens: <code>{name}</code>,
@@ -866,7 +867,8 @@ NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همیشه بلا�
 <b>کیفیت</b> (<code>Good</code>، <code>Uncertain</code> یا <code>Gap</code>) و
 <b>یادداشت</b> (مدت گپ). کیفیت وقتی <code>Uncertain</code> می‌شود که چند تگ خوانده
 نشوند یا OPC UA کد StatusCode غیر Good برگرداند. پس از قطعی، یک سطر <code>Gap</code>
-مدت قطعی را علامت می‌زند. فایل‌های قدیمی در نخستین نوشتن بعدی این ستون‌ها را خودکار
+مدت قطعی را علامت می‌زند؛ این سطر هنگام بازگشت ارتباط نوشته می‌شود، بنابراین زمان
+انتظار تریگر جزو گپ حساب نمی‌شود. فایل‌های قدیمی در نخستین نوشتن بعدی این ستون‌ها را خودکار
 می‌گیرند؛ سطرهای قبلی خالی می‌مانند.</li>
 <li><b>الگوی نام فایل</b>: در صفحه ذخیره‌سازی PLC می‌توانید نام فایل را دلخواه کنید؛
 مثلاً <code>{name}_{date}</code>. کلمات قابل استفاده: <code>{name}</code>،

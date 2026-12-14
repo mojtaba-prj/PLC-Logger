@@ -269,6 +269,15 @@ class PlcWorker(QThread):
         if self._down_since is None:
             self._down_since = now_tehran()
 
+    def _close_gap(self) -> None:
+        if self._down_since is None or self._writer is None:
+            return
+        when = now_tehran()
+        gap_s = max(0.0, (when - self._down_since).total_seconds())
+        self._writer.append_gap(self._down_since, when)
+        self._log("warning", "connection", t("log.gap_closed", s=f"{gap_s:.0f}"))
+        self._down_since = None
+
     def _quality(self) -> str:
         return "Uncertain" if self._read_errors else "Good"
 
@@ -531,6 +540,7 @@ class PlcWorker(QThread):
                     "connection",
                     t("log.s7_connected", host=self.plc.s7_host),
                 )
+                self._close_gap()
                 attempt = 0
                 self._tag_errors.clear()
                 self._trigger_errors.clear()
@@ -678,6 +688,7 @@ class PlcWorker(QThread):
                         port=self.plc.modbus_port,
                     ),
                 )
+                self._close_gap()
                 attempt = 0
                 self._tag_errors.clear()
                 self._trigger_errors.clear()
@@ -794,6 +805,7 @@ class PlcWorker(QThread):
                     "connection",
                     t("log.opcua_connected", url=self.plc.opcua_url),
                 )
+                self._close_gap()
                 attempt = 0
                 self._tag_errors.clear()
                 self._trigger_errors.clear()
