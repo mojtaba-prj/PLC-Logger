@@ -4,11 +4,12 @@ import argparse
 import sys
 
 from PySide6.QtCore import QTimer, Qt
+from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from app.i18n import is_rtl, set_language
 from app.store import Store
-from app.ui.main_window import MainWindow
+from app.ui.main_window import MainWindow, _QUIT_PIPE
 from app.ui.theme import apply_theme, set_theme
 
 
@@ -16,11 +17,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="PLC Logger")
     parser.add_argument("--minimized", action="store_true", help="Start in the system tray")
     parser.add_argument("--smoke", action="store_true", help="Quick UI construction test")
+    parser.add_argument("--quit", action="store_true", help="Ask a running instance to exit")
     args, _ = parser.parse_known_args()
 
     app = QApplication(sys.argv)
     app.setApplicationName("PLC Logger")
     app.setQuitOnLastWindowClosed(False)
+
+    if args.quit:
+        socket = QLocalSocket()
+        socket.connectToServer(_QUIT_PIPE)
+        if socket.waitForConnected(1500):
+            socket.write(b"quit")
+            socket.flush()
+            socket.waitForBytesWritten(1000)
+            socket.disconnectFromServer()
+        return 0
 
     store = Store.load()
     set_language(store.settings.language)

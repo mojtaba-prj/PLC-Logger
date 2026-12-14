@@ -4,6 +4,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, QUrl, Qt
+from PySide6.QtNetwork import QLocalServer
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -47,6 +48,7 @@ from .history_tab import HistoryTab
 from .theme import accent_color, apply_theme, set_theme, status_colors
 
 _DEFAULT_PLC_WIDTHS = (230, 120, 200, 180, 140, 180, 70, 70)
+_QUIT_PIPE = "PLCLoggerQuit"
 
 
 def make_icon() -> QIcon:
@@ -103,6 +105,9 @@ class MainWindow(QMainWindow):
         self._day_timer.setInterval(30000)
         self._day_timer.timeout.connect(self._check_day_rollover)
         self._day_timer.start()
+        self._quit_server = QLocalServer(self)
+        self._quit_server.newConnection.connect(self._on_quit_request)
+        self._quit_server.listen(_QUIT_PIPE)
 
         self.setWindowTitle(t("app.title"))
         self.resize(1240, 800)
@@ -781,6 +786,7 @@ class MainWindow(QMainWindow):
         )
         set_theme(self.store.settings.theme == "dark")
         apply_theme(app)
+        self._quit_server.close()
         new_window = MainWindow(self.store)
         app._main_window = new_window
         new_window.show()
@@ -803,6 +809,15 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     # ------------------------------------------------------------------- close
+    def _on_quit_request(self) -> None:
+        while self._quit_server.hasPendingConnections():
+            conn = self._quit_server.nextPendingConnection()
+            conn.waitForReadyRead(300)
+            data = bytes(conn.readAll()).lower()
+            conn.disconnectFromServer()
+            if b"quit" in data:
+                self._quit_app()
+
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._really_quit:
             event.accept()
@@ -820,6 +835,11 @@ class MainWindow(QMainWindow):
         if self._really_quit:
             return
         self._really_quit = True
+        self._quit_server.close()
+        if self._update_thread is not None and self._update_thread.isRunning():
+            self._update_thread.terminate()
+            self._update_thread.wait(1500)
+        self._update_thread = None
         for worker in list(self.workers.values()):
             worker.stop()
         for worker in list(self.workers.values()):

@@ -3,7 +3,7 @@
 ;              ISCC packaging/installer.iss
 
 #define MyAppName "PLC Logger"
-#define MyAppVersion "1.4.1"
+#define MyAppVersion "1.4.2"
 #define MyAppPublisher "Mojtaba Hosseini"
 #define MyAppURL "https://github.com/mojtaba-prj/PLC-Logger"
 #define MyAppExeName "PLCLogger.exe"
@@ -21,6 +21,8 @@ DefaultDirName={localappdata}\Programs\PLC Logger
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+CloseApplications=yes
+RestartApplications=no
 OutputDir=..\dist_installer
 OutputBaseFilename=PLCLogger-Setup-{#MyAppVersion}
 SetupIconFile=icon.ico
@@ -29,7 +31,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=1.4.1.0
+VersionInfoVersion=1.4.2.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
@@ -53,3 +55,54 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+function IsAppRunning(): Boolean;
+var
+  ResultCode: Integer;
+  TmpFile: String;
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  TmpFile := ExpandConstant('{tmp}\plclogger_tasks.txt');
+  Exec(ExpandConstant('{cmd}'),
+    '/c tasklist /FI "IMAGENAME eq {#MyAppExeName}" /NH > "' + TmpFile + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if LoadStringsFromFile(TmpFile, Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+      if Pos('{#MyAppExeName}', Lines[I]) > 0 then
+        Result := True;
+  DeleteFile(TmpFile);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  I: Integer;
+begin
+  Result := '';
+  NeedsRestart := False;
+  if not IsAppRunning() then
+    exit;
+
+  { Ask the running copy to save data and quit; older versions ignore --quit. }
+  Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--quit', '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  I := 0;
+  while (I < 30) and IsAppRunning() do
+  begin
+    Sleep(500);
+    I := I + 1;
+  end;
+
+  if IsAppRunning() then
+  begin
+    Exec(ExpandConstant('{sys}\taskkill.exe'),
+      '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(800);
+  end;
+
+  if IsAppRunning() then
+    Result := 'PLC Logger could not be closed. Close it from the tray and run Setup again.';
+end;

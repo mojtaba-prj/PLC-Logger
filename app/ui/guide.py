@@ -673,7 +673,8 @@ This cannot be undone but does not touch Excel files or the sample/error counter
 It also has a <b>Check for updates</b> button; enable <i>Check for updates on startup</i>
 in Settings to be told when a newer release exists. If the release includes an installer,
 the About window can download and start it; the app then closes so the installer can
-finish. Settings and data are kept.</li>
+finish. The installer closes any still-running copy, replaces only the program files
+and offers to start the app again. Settings and data are kept.</li>
 </ul>
 
 <h2>11. Appearance, sleep, service and backups</h2>
@@ -1336,8 +1337,9 @@ function reply(ok, message, extra) {
 <li><b>درباره</b> (نوار بالا): نسخه برنامه، ایمیل توسعه‌دهنده و صفحه گیت‌هاب را نشان
 می‌دهد و دکمه <b>بررسی به‌روزرسانی</b> دارد. با فعال‌کردن <i>بررسی به‌روزرسانی در شروع</i>
 در تنظیمات، وجود نسخه جدید اطلاع داده می‌شود. اگر نسخه جدید فایل نصب داشته باشد،
-پنجره درباره آن را دانلود و اجرا می‌کند و برنامه برای تکمیل نصب بسته می‌شود؛ تنظیمات و
-داده‌ها حفظ می‌شوند.</li>
+پنجره درباره آن را دانلود و اجرا می‌کند و برنامه برای تکمیل نصب بسته می‌شود. نصب‌کننده
+هر نمونهٔ باز را می‌بندد، فقط فایل‌های برنامه را جای‌گزین می‌کند و امکان اجرای دوباره
+را می‌دهد؛ تنظیمات و داده‌ها حفظ می‌شوند.</li>
 </ul>
 
 <h2>۱۱. ظاهر، خواب سیستم، سرویس و پشتیبان‌گیری</h2>

@@ -59,7 +59,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - **Persistent counters** — "samples today" (resets at midnight) and per-PLC error counts survive restarts.
 - **Bilingual Fluent-style UI** — English and Persian (RTL), light and dark themes, system tray, disconnect notifications. The live log shows the full date and time of each line, and the history date range advances automatically at midnight until you edit it.
 - **About & updates** — an About window with version, developer email and GitHub link; it can check GitHub for a newer release, download the installer and start it. Startup checks are optional in Settings.
-- **Operations** — optional Windows service mode, autostart with Windows, prevent-sleep option, and full configuration backup/restore as a `.zip`.
+- **Operations** — optional Windows service mode, autostart with Windows, prevent-sleep option, and full configuration backup/restore as a `.zip`. The installer closes a running copy first (gracefully via `--quit`), replaces only the program files, then offers to start the app again; settings and logged data stay in `%APPDATA%\PLCLogger`.
 
 ## Supported connections
 
@@ -322,7 +322,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **شمارنده‌های ماندگار:** «نمونه‌های امروز» (ریست روزانه) و تعداد خطای هر PLC پس از بستن برنامه حفظ می‌شوند.
 - **رابط دوزبانه:** انگلیسی/فارسی راست‌به‌چپ، تم روشن و تاریک، سینی سیستم و اعلان قطعی. لاگ زنده تاریخ کامل و ساعت هر سطر را نشان می‌دهد و بازهٔ تاریخ در تاریخچه تا زمانی که تغییر نکرده باشد، نیمه‌شب خودکار به روز جدید می‌رود.
 - **درباره و به‌روزرسانی:** پنجرهٔ «درباره» با نسخه، ایمیل توسعه‌دهنده و لینک گیت‌هاب؛ بررسی نسخه جدید در گیت‌هاب، دانلود فایل نصب و اجرای آن. بررسی خودکار در شروع اجرا از تنظیمات قابل خاموش‌کردن است.
-- **قابلیت‌های عملیاتی:** اجرا به‌صورت سرویس ویندوز، اجرا هنگام بالا آمدن ویندوز، جلوگیری از خواب سیستم و پشتیبان‌گیری/بازیابی کامل تنظیمات.
+- **قابلیت‌های عملیاتی:** اجرا به‌صورت سرویس ویندوز، اجرا هنگام بالا آمدن ویندوز، جلوگیری از خواب سیستم و پشتیبان‌گیری/بازیابی کامل تنظیمات. نصب‌کننده ابتدا نمونهٔ باز را می‌بندد (به‌صورت امن با `--quit`)، فقط فایل‌های برنامه را جای‌گزین می‌کند و در پایان امکان اجرای دوباره را می‌دهد؛ تنظیمات و داده‌ها در `%APPDATA%\PLCLogger` دست‌نخورده می‌مانند.
 
 ## اتصال‌های پشتیبانی‌شده
 

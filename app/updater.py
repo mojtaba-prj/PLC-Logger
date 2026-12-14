@@ -50,7 +50,7 @@ def _request(url: str, timeout: float) -> urllib.request.Request:
     )
 
 
-def check_latest(current: str, timeout: float = 8.0) -> Optional[Release]:
+def check_latest(current: str, timeout: float = 20.0) -> Optional[Release]:
     """Returns the newest release when it is newer than *current*."""
     try:
         with urllib.request.urlopen(

@@ -103,6 +103,22 @@ class AboutDialog(QDialog):
         buttons.addWidget(close_btn)
         layout.addLayout(buttons)
 
+    def _stop_threads(self) -> None:
+        for attr in ("_check_thread", "_download_thread"):
+            thread = getattr(self, attr)
+            if thread is not None and thread.isRunning():
+                thread.terminate()
+                thread.wait(1500)
+            setattr(self, attr, None)
+
+    def reject(self) -> None:
+        self._stop_threads()
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._stop_threads()
+        super().closeEvent(event)
+
     def _check(self) -> None:
         if self._check_thread is not None and self._check_thread.isRunning():
             return
