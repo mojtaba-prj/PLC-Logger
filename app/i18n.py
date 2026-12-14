@@ -328,6 +328,7 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "trigger.edit_title": ("Edit trigger bit", "ویرایش بیت تریگر"),
     "trigger.name": ("Name:", "نام:"),
     "trigger.address": ("Bit address:", "آدرس بیت:"),
+    "trigger.last_on": ("Last activation", "آخرین فعال‌سازی"),
     "trigger.name_ph": ("e.g. Start pulse", "مثلاً پالس شروع"),
     "trigger.address_ph": (
         "e.g. DB1.DBX0.0, M10.0 or C:5",
@@ -351,13 +352,16 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "ON” writes on every sample while at least one selected bit is high; “Several "
         "bits ON” writes while all selected bits are high. For edge modes choose a "
         "schedule interval shorter than the pulse width. Empty list = record every "
-        "sample.",
+        "sample. The “Last activation” column shows the latest time each bit went "
+        "high (0 → 1 or was first seen high after connecting), saved across restarts.",
         "PLC طبق زمان‌بندی خوانده می‌شود، اما سطر فقط وقتی نوشته می‌شود که شرط تریگر "
         "برقرار باشد. «هر تریگر» و «همه تریگرها» فقط یک‌بار با لبه بالا رونده (۰ → ۱) "
         "می‌نویسند؛ اولین خواندن پس از اتصال فقط وضعیت را مقداردهی می‌کند. «یک بیت روشن» "
         "تا وقتی دست‌کم یک بیت انتخاب‌شده بالا است، و «چند بیت روشن» تا وقتی همه بیت‌ها "
         "بالا هستند، در هر نمونه می‌نویسد. برای حالت‌های لبه، بازه زمان‌بندی را کوتاه‌تر "
-        "از مدت پالس انتخاب کنید. فهرست خالی = ثبت همه نمونه‌ها.",
+        "از مدت پالس انتخاب کنید. فهرست خالی = ثبت همه نمونه‌ها. ستون «آخرین فعال‌سازی» "
+        "آخرین زمانی را نشان می‌دهد که هر بیت بالا رفته (۰ → ۱ یا اولین مشاهدهٔ بالا پس "
+        "از اتصال) و پس از راه‌اندازی مجدد هم ذخیره می‌ماند.",
     ),
     # ----------------------------------------------------------------- storage
     "storage.mode": ("Storage mode:", "حالت ذخیره:"),

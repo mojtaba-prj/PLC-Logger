@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import winservice
+from ..calendars import format_datetime
 from ..gsheet import probe as gsheet_probe
 from ..i18n import t
 from ..models import (
@@ -158,6 +159,7 @@ class TriggerDialog(QDialog):
             t("trigger.edit_title") if trigger else t("trigger.new_title")
         )
         self.setMinimumWidth(440)
+        self._trigger = trigger
         self._result: Trigger | None = None
 
         self.name_edit = QLineEdit(trigger.name if trigger else "")
@@ -194,7 +196,10 @@ class TriggerDialog(QDialog):
         if not address:
             QMessageBox.warning(self, t("err.title"), t("trigger.err_addr"))
             return
-        self._result = Trigger(name, address)
+        last_on = ""
+        if self._trigger is not None and name == self._trigger.name:
+            last_on = self._trigger.last_on
+        self._result = Trigger(name, address, last_on=last_on)
         super().accept()
 
     @property
@@ -234,10 +239,12 @@ class PlcDialog(QDialog):
         plc: PlcConfig | None = None,
         existing_names: set[str] | None = None,
         initial_tab: int = 0,
+        calendar: str = "jalali",
     ) -> None:
         super().__init__(parent)
         self._plc = plc
         self._existing_names = existing_names or set()
+        self._calendar = calendar
         self._result: PlcConfig | None = None
         self._test_thread: _TestThread | None = None
         self._test_abort = False
@@ -526,14 +533,16 @@ class PlcDialog(QDialog):
         mode_row.addWidget(self.trigger_mode_combo, 1)
         layout.addLayout(mode_row)
 
-        self.triggers_table = QTableWidget(0, 2)
+        self.triggers_table = QTableWidget(0, 3)
         self.triggers_table.setHorizontalHeaderLabels(
-            [t("tags.name"), t("tags.address")]
+            [t("tags.name"), t("tags.address"), t("trigger.last_on")]
         )
         hdr = self.triggers_table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         self.triggers_table.setColumnWidth(0, 170)
+        self.triggers_table.setColumnWidth(2, 160)
         self.triggers_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
         )
@@ -560,11 +569,23 @@ class PlcDialog(QDialog):
         layout.addWidget(_hint_label(t("trigger.hint")))
         return page
 
+    def _format_last_on(self, value: str) -> str:
+        if not value:
+            return "—"
+        try:
+            dt = datetime.fromisoformat(value)
+        except ValueError:
+            return "—"
+        return format_datetime(dt, self._calendar)
+
     def _refresh_triggers(self) -> None:
         self.triggers_table.setRowCount(len(self.triggers))
         for i, trigger in enumerate(self.triggers):
             self.triggers_table.setItem(i, 0, QTableWidgetItem(trigger.name))
             self.triggers_table.setItem(i, 1, QTableWidgetItem(trigger.address))
+            self.triggers_table.setItem(
+                i, 2, QTableWidgetItem(self._format_last_on(trigger.last_on))
+            )
 
     def _add_trigger(self) -> None:
         dlg = TriggerDialog(self)

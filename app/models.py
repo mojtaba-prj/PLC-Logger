@@ -188,15 +188,24 @@ class Tag:
 class Trigger:
     name: str
     address: str = ""
+    last_on: str = ""
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "address": self.address}
+        return {"name": self.name, "address": self.address, "last_on": self.last_on}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Trigger":
+        raw = str(d.get("last_on") or "").strip()
+        last_on = ""
+        if raw:
+            try:
+                last_on = datetime.fromisoformat(raw).isoformat(timespec="seconds")
+            except ValueError:
+                last_on = ""
         return cls(
             name=str(d.get("name") or "Trigger"),
             address=str(d.get("address") or ""),
+            last_on=last_on,
         )
 
 

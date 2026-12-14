@@ -49,7 +49,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - **Flexible scheduling** — seconds (down to 0.1 s, network permitting), minutes, hours, days, or monthly at a chosen day and time in the selected calendar.
 - **Tag scaling** — per tag name, address, data type, unit, scale and offset (`value × scale + offset`).
 - **String (text) tags** — read text values with a per-tag max length: OPC UA text nodes, Siemens String from byte addresses (`DBB`/`MB`/`IB`/`QB`) or UTF-8 text from Modbus `HR`/`IR` registers. Text is stored as-is in Excel and Google Sheets; a positive deadband writes only when the text changes.
-- **Trigger conditions** — one or more trigger bits (Bool) per PLC; record on a rising edge (`ANY` / `ALL`) or continuously while bits stay on (`One bit ON` / `Several bits ON`).
+- **Trigger conditions** — one or more trigger bits (Bool) per PLC; record on a rising edge (`ANY` / `ALL`) or continuously while bits stay on (`One bit ON` / `Several bits ON`). The triggers table also records the **last activation** date/time of each bit (persisted in the PLC configuration).
 - **Per-tag deadband** — write a row only when values actually change by more than the configured amount.
 - **Industrial timestamps & quality** — local time in the selected calendar, UTC ISO-8601 with milliseconds, per-sheet sequence numbers, `Good` / `Uncertain` / `Gap` quality and gap rows with the outage duration. Gap rows are filled light red, and cells of tags that could not be read are filled light amber with the tag names listed in the Note column.
 - **Selectable calendar** — Jalali (Shamsi), Gregorian (Miladi) or Hijri (Qamari) from Settings → Calendar; applies to Excel dates, sheet and file names, history filters and reports. UTC columns never change.
@@ -312,7 +312,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **زمان‌بندی انعطاف‌پذیر:** ثانیه (تا ۰٫۱ ثانیه بسته به شبکه)، دقیقه، ساعت، روز، یا ماهانه در روز و ساعت مشخص بر اساس تقویم انتخابی.
 - **مقیاس‌گذاری تگ:** نام، آدرس، نوع داده، واحد، ضریب و آفست (`مقدار × ضریب + آفست`).
 - **تگ متنی (String):** خواندن متن با حداکثر طول مشخص برای هر تگ: گرهٔ متنی OPC UA، رشتهٔ Siemens در آدرس بایتی (`DBB`/`MB`/`IB`/`QB`) یا متن UTF-8 از رجیسترهای `HR`/`IR` در Modbus. متن بدون تغییر در اکسل و Google Sheets ذخیره می‌شود و باند مردهٔ مثبت یعنی ثبت فقط هنگام تغییر متن.
-- **شرط تریگر:** یک یا چند بیت Bool؛ ثبت با لبهٔ بالا رونده (ANY / ALL) یا به‌صورت پیوسته تا وقتی بیت‌ها روشن می‌مانند (یک بیت روشن / چند بیت روشن).
+- **شرط تریگر:** یک یا چند بیت Bool؛ ثبت با لبهٔ بالا رونده (ANY / ALL) یا به‌صورت پیوسته تا وقتی بیت‌ها روشن می‌مانند (یک بیت روشن / چند بیت روشن). جدول تریگرها ستون **آخرین فعال‌سازی** را برای هر بیت نشان می‌دهد و این زمان در تنظیمات PLC ذخیره می‌ماند.
 - **Deadband برای هر تگ:** ردیف فقط وقتی نوشته می‌شود که مقدار به‌اندازهٔ کافی تغییر کرده باشد.
 - **زمان استاندارد و کیفیت داده:** زمان محلی در تقویم انتخابی، UTC ISO-8601 با میلی‌ثانیه، شمارهٔ ترتیب در هر شیت، کیفیت Good/Uncertain/Gap و ردیف Gap با مدت قطعی. ردیف‌های Gap قرمز روشن و خانه‌های تگ‌هایی که خوانده نشده‌اند زرد روشن رنگ می‌شوند و نام آن‌ها در ستون یادداشت می‌آید.
 - **تقویم انتخابی:** هجری شمسی، میلادی یا هجری قمری از مسیر تنظیمات ← تقویم؛ روی تاریخ در اکسل، نام فایل و شیت، فیلتر تاریخچه و گزارش‌ها اعمال می‌شود و ستون UTC تغییری نمی‌کند.

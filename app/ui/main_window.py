@@ -101,6 +101,10 @@ class MainWindow(QMainWindow):
         self._stats_timer.setSingleShot(True)
         self._stats_timer.setInterval(5000)
         self._stats_timer.timeout.connect(self._save_stats)
+        self._config_timer = QTimer(self)
+        self._config_timer.setSingleShot(True)
+        self._config_timer.setInterval(3000)
+        self._config_timer.timeout.connect(self._save_store_debounced)
         self._day_timer = QTimer(self)
         self._day_timer.setInterval(30000)
         self._day_timer.timeout.connect(self._check_day_rollover)
@@ -422,6 +426,18 @@ class MainWindow(QMainWindow):
         except OSError:
             pass
 
+    def _schedule_config_save(self) -> None:
+        if not self._config_timer.isActive():
+            self._config_timer.start()
+
+    def _save_store_debounced(self) -> None:
+        if self._config_timer.isActive():
+            self._config_timer.stop()
+        try:
+            self.store.save()
+        except OSError:
+            pass
+
     # ----------------------------------------------------------------- workers
     def _data_root(self) -> str:
         return self.store.settings.data_root or default_data_root()
@@ -445,6 +461,7 @@ class MainWindow(QMainWindow):
         worker.statusChanged.connect(self._on_status)
         worker.sampleReady.connect(self._on_sample)
         worker.eventLogged.connect(self._on_event)
+        worker.triggerActivated.connect(self._on_trigger_activated)
         worker.finished.connect(lambda pid=plc.id: self._on_worker_finished(pid))
         self.workers[plc.id] = worker
         self.states[plc.id] = "connecting"
@@ -510,6 +527,19 @@ class MainWindow(QMainWindow):
         self.stat_samples.setText(str(self._samples_today))
         self._schedule_stats_save()
 
+    def _on_trigger_activated(self, plc_id: str, name: str, last_on: str) -> None:
+        if self._is_stale_signal(plc_id):
+            return
+        plc = self.store.plc_by_id(plc_id)
+        if plc is None:
+            return
+        for tg in plc.triggers:
+            if tg.name == name:
+                if tg.last_on != last_on:
+                    tg.last_on = last_on
+                    self._schedule_config_save()
+                return
+
     def _on_event(self, plc_id: str, level: str, category: str, message: str) -> None:
         if self._is_stale_signal(plc_id):
             return
@@ -573,7 +603,11 @@ class MainWindow(QMainWindow):
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _add_plc(self) -> None:
-        dlg = PlcDialog(self, existing_names={p.name for p in self.store.plcs})
+        dlg = PlcDialog(
+            self,
+            existing_names={p.name for p in self.store.plcs},
+            calendar=self.store.settings.calendar,
+        )
         if dlg.exec() != PlcDialog.DialogCode.Accepted or dlg.plc is None:
             return
         self.store.plcs.append(dlg.plc)
@@ -602,6 +636,7 @@ class MainWindow(QMainWindow):
             plc=plc,
             existing_names={p.name for p in self.store.plcs if p.id != plc.id},
             initial_tab=initial_tab,
+            calendar=self.store.settings.calendar,
         )
         if dlg.exec() != PlcDialog.DialogCode.Accepted or dlg.plc is None:
             return
@@ -609,6 +644,11 @@ class MainWindow(QMainWindow):
         if was_running:
             self._stop_worker(plc.id, wait=True)
         new_plc = dlg.plc
+        old_triggers = {tg.name: tg for tg in plc.triggers}
+        for tg in new_plc.triggers:
+            old = old_triggers.get(tg.name)
+            if old is not None and old.last_on > tg.last_on:
+                tg.last_on = old.last_on
         for i, p in enumerate(self.store.plcs):
             if p.id == plc.id:
                 self.store.plcs[i] = new_plc
@@ -772,6 +812,7 @@ class MainWindow(QMainWindow):
             worker.wait(8000)
         self.workers.clear()
         self._save_stats()
+        self._save_store_debounced()
         try:
             self.db.close()
         except Exception:  # noqa: BLE001
@@ -847,6 +888,7 @@ class MainWindow(QMainWindow):
         self.workers.clear()
         self._save_column_widths()
         self._save_stats()
+        self._config_timer.stop()
         prevent_sleep(False)
         try:
             self.db.add("", "PLC Logger", "info", "app", t("log.app_closed"))

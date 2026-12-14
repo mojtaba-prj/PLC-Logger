@@ -184,7 +184,9 @@ empty list records every scheduled sample as before.</p>
 <p>Use normal bit addresses: <code>DB1.DBX0.0</code> or <code>M10.0</code> (S7),
 <code>C:5</code>, <code>DI:3</code> or <code>HR:0.3</code> (Modbus), or the OPC UA
 NodeId. <b>Read now</b> always writes a sample immediately, even when trigger bits are
-configured and no edge is present.</p>
+configured and no edge is present. The <b>Last activation</b> column in the trigger
+table shows the latest time each bit went high (or was first seen high after
+connecting); the timestamp is saved in the PLC configuration and survives restarts.</p>
 
 <h3>Deadband (exception reporting)</h3>
 <p>Each tag has a <b>Deadband</b> value in the tag dialog. With 0 (default) every
@@ -850,7 +852,10 @@ PLC و شبکه هستند؛ مقداری انتخاب کنید که دستگا�
 <p>آدرس‌ها همان آدرس بیت‌های معمولی هستند: <code>DB1.DBX0.0</code> یا <code>M10.0</code>
 برای S7، <code>C:5</code>، <code>DI:3</code> یا <code>HR:0.3</code> برای Modbus و
 NodeId برای OPC UA. دکمه <b>خواندن فوری</b> همیشه بلافاصله یک نمونه در اکسل ثبت
-می‌کند، حتی اگر بیت تریگر در آن لحظه لبه نداشته باشد.</p>
+می‌کند، حتی اگر بیت تریگر در آن لحظه لبه نداشته باشد. ستون <b>آخرین فعال‌سازی</b> در
+جدول تریگرها آخرین زمانی را نشان می‌دهد که هر بیت بالا رفته (یا پس از اتصال اولین بار
+بالا دیده شده)؛ این زمان در تنظیمات PLC ذخیره می‌شود و پس از راه‌اندازی مجدد باقی
+می‌ماند.</p>
 
 <h3>باند مرده (ثبت استثناها)</h3>
 <p>هر تگ در پنجره ویرایش، مقدار <b>باند مرده</b> دارد. مقدار ۰ (پیش‌فرض) یعنی ثبت در

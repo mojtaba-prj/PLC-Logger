@@ -193,6 +193,7 @@ class PlcWorker(QThread):
     statusChanged = Signal(str, str, str)  # plc_id, state, detail
     sampleReady = Signal(str, str, str, str)  # plc_id, calendar_date, time, summary
     eventLogged = Signal(str, str, str, str)  # plc_id, level, category, message
+    triggerActivated = Signal(str, str, str)  # plc_id, trigger_name, iso_time
 
     def __init__(
         self,
@@ -323,7 +324,27 @@ class PlcWorker(QThread):
         fired = trigger_fired(
             self._trigger_prev, states, names, self.plc.trigger_mode
         )
-        if self._trigger_prev is None:
+        prev = self._trigger_prev
+        by_name = {tg.name: tg for tg in self.plc.triggers}
+        activated: list[str] = []
+        for name, value in states.items():
+            if not value:
+                continue
+            trigger = by_name.get(name)
+            if trigger is None:
+                continue
+            if prev is None:
+                if trigger.last_on:
+                    continue
+            elif prev.get(name, False):
+                continue
+            activated.append(name)
+        if activated:
+            stamp = now_tehran().isoformat(timespec="seconds")
+            for name in activated:
+                by_name[name].last_on = stamp
+                self.triggerActivated.emit(self.plc.id, name, stamp)
+        if prev is None:
             self._trigger_prev = {}
         self._trigger_prev.update(states)
         return fired
