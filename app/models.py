@@ -331,7 +331,19 @@ class PlcConfig:
 
     @classmethod
     def from_dict(cls, d: dict) -> "PlcConfig":
-        tags = [Tag.from_dict(tg) for tg in d.get("tags") or [] if isinstance(tg, dict)]
+        tags: list[Tag] = []
+        seen_tags: set[str] = set()
+        for item in d.get("tags") or []:
+            if not isinstance(item, dict):
+                continue
+            tag = Tag.from_dict(item)
+            base = tag.name
+            suffix = 2
+            while tag.name in seen_tags:
+                tag.name = f"{base} ({suffix})"
+                suffix += 1
+            seen_tags.add(tag.name)
+            tags.append(tag)
         triggers: list[Trigger] = []
         seen_triggers: set[str] = set()
         for item in d.get("triggers") or []:

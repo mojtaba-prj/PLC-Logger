@@ -137,10 +137,11 @@ class ModbusTcpClient:
 
     def connect(self) -> None:
         self.close()
+        timeout = max(0.5, float(self.timeout))
         self._sock = socket.create_connection(
-            (self.host, self.port), timeout=max(1.0, self.timeout)
+            (self.host, self.port), timeout=timeout
         )
-        self._sock.settimeout(max(1.0, self.timeout))
+        self._sock.settimeout(timeout)
 
     def close(self) -> None:
         if self._sock is not None:
@@ -161,19 +162,18 @@ class ModbusTcpClient:
         try:
             self._sock.sendall(frame)
             header = _recv_exact(self._sock, 7)
-        except OSError as exc:
+        except (OSError, ModbusError) as exc:
             self.close()
             raise ModbusError(str(exc)) from exc
         tid, protocol, length, _unit = struct.unpack(">HHHB", header)
-        if protocol != 0 or tid != self._tid:
+        if protocol != 0 or tid != self._tid or not 2 <= length <= 254:
+            self.close()
             raise ModbusError("invalid Modbus response header")
         try:
-            body = _recv_exact(self._sock, max(0, length - 1))
-        except OSError as exc:
+            body = _recv_exact(self._sock, length - 1)
+        except (OSError, ModbusError) as exc:
             self.close()
             raise ModbusError(str(exc)) from exc
-        if not body:
-            raise ModbusError("empty Modbus response")
         if body[0] == (function | 0x80):
             code = body[1] if len(body) > 1 else 0
             raise ModbusError(
@@ -237,6 +237,8 @@ def read_tag(client: ModbusTcpClient, tag, order: str = "ABCD") -> Any:
 
     if dtype == "String" and (area not in ("HR", "IR") or bit is not None):
         raise ModbusError(t("err.modbus_string_area", addr=tag.address))
+    if bit is not None and dtype != "Bool":
+        raise ModbusError(t("err.modbus_bit_dtype", addr=tag.address))
 
     if area in ("C", "DI"):
         reader = client.read_coils if area == "C" else client.read_discrete_inputs

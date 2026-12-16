@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from ..autostart import set_autostart
 from ..calendars import format_date
+from ..engine_lock import EngineLease, describe_owner
 from ..excel_writer import safe_filename
 from ..history_db import HistoryDB
 from ..i18n import is_rtl, set_language, t
@@ -170,7 +171,15 @@ class MainWindow(QMainWindow):
                 app.installNativeEventFilter(self._session_filter)
         self._quit_server = QLocalServer(self)
         self._quit_server.newConnection.connect(self._on_quit_request)
-        self._quit_server.listen(_QUIT_PIPE)
+        self._quit_pipe_ok = False
+        for _attempt in range(2):
+            if self._quit_server.listen(_QUIT_PIPE):
+                self._quit_pipe_ok = True
+                break
+            QLocalServer.removeServer(_QUIT_PIPE)
+        if not self._quit_pipe_ok:
+            self._quit_server.close()
+        self._engine_lease = EngineLease("app")
 
         self.setWindowTitle(t("app.title"))
         self.resize(1240, 800)
@@ -184,11 +193,17 @@ class MainWindow(QMainWindow):
             prevent_sleep(True)
         self.db.add("", "PLC Logger", "info", "app", t("log.app_started"))
         self._log_line("SYS", t("log.app_started"), "info")
+        if not self._quit_pipe_ok:
+            self._log_line("SYS", t("app.quit_pipe_failed"), "warning")
         if previous_session is not None:
             message = outage_text(previous_session)
             level = reason_level(previous_session.reason)
             self.db.add("", "PLC Logger", level, "app", message)
             self._log_line("SYS", message, level)
+        load_error = getattr(store, "load_error", "")
+        if load_error:
+            self.db.add("", "PLC Logger", "error", "app", load_error)
+            self._log_line("SYS", load_error, "error")
         QTimer.singleShot(400, self._autostart_workers)
         if store.settings.check_updates:
             QTimer.singleShot(3500, self._check_updates)
@@ -519,8 +534,24 @@ class MainWindow(QMainWindow):
             if plc.enabled:
                 self._start_worker(plc)
 
+    def _ensure_engine_lease(self) -> bool:
+        if self._engine_lease.acquire():
+            return True
+        message = t("engine.busy", owner=describe_owner(EngineLease.current_owner()))
+        self._log_line("SYS", message, "warning")
+        self.statusBar().showMessage(message, 6000)
+        return False
+
+    def _release_engine_lease_if_idle(self) -> None:
+        if not self.workers:
+            self._engine_lease.release()
+
     def _start_worker(self, plc: PlcConfig) -> None:
         if plc.id in self.workers:
+            return
+        if not self._ensure_engine_lease():
+            self._update_stats()
+            self._update_buttons()
             return
         worker = PlcWorker(
             plc,
@@ -555,6 +586,7 @@ class MainWindow(QMainWindow):
         self._update_row(plc_id)
         self._update_stats()
         self._update_buttons()
+        self._release_engine_lease_if_idle()
 
     def _on_worker_finished(self, plc_id: str) -> None:
         worker = self.workers.get(plc_id)
@@ -566,6 +598,7 @@ class MainWindow(QMainWindow):
         self._update_row(plc_id)
         self._update_stats()
         self._update_buttons()
+        self._release_engine_lease_if_idle()
 
     def _is_stale_signal(self, plc_id: str) -> bool:
         current = self.workers.get(plc_id)
@@ -904,15 +937,31 @@ class MainWindow(QMainWindow):
             self.history_tab.refresh()
         self.statusBar().showMessage(t("status.settings_saved"), 5000)
 
+    def _stop_workers_blocking(self, timeout_ms: int = 8000) -> list[str]:
+        for worker in list(self.workers.values()):
+            worker.stop()
+        stuck: list[str] = []
+        for pid, worker in list(self.workers.items()):
+            if worker.wait(timeout_ms) and not worker.isRunning():
+                self.workers.pop(pid, None)
+            else:
+                plc = self.store.plc_by_id(pid)
+                stuck.append(plc.name if plc is not None else pid)
+        return stuck
+
     def _relaunch_window(self) -> None:
         app = QApplication.instance()
         self._heartbeat_timer.stop()
         self._remove_session_filter()
-        for worker in list(self.workers.values()):
-            worker.stop()
-        for worker in list(self.workers.values()):
-            worker.wait(8000)
-        self.workers.clear()
+        stuck = self._stop_workers_blocking(8000)
+        if stuck:
+            stuck_msg = t("log.workers_stuck", names=", ".join(stuck))
+            try:
+                self.db.add("", "PLC Logger", "error", "app", stuck_msg)
+                self._log_line("SYS", stuck_msg, "error")
+            except Exception:  # noqa: BLE001
+                pass
+        self._engine_lease.release()
         self._save_stats()
         self._save_store_debounced()
         try:
@@ -960,6 +1009,8 @@ class MainWindow(QMainWindow):
             conn.disconnectFromServer()
             if b"quit" in data:
                 self._quit_app("app_external_exit")
+            elif b"show" in data:
+                self._show_window()
 
     def _heartbeat(self) -> None:
         if not self._really_quit:
@@ -976,11 +1027,9 @@ class MainWindow(QMainWindow):
     def _on_session_end(self) -> None:
         if self._really_quit:
             return
-        try:
-            end_session("app", "system_shutdown", self._session_started_at)
-        except Exception:  # noqa: BLE001
-            pass
-        QTimer.singleShot(0, lambda: self._quit_app("system_shutdown"))
+        for worker in list(self.workers.values()):
+            worker.stop()
+        QTimer.singleShot(0, lambda: self._quit_app("system_shutdown", wait_ms=4000))
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._really_quit:
@@ -995,13 +1044,27 @@ class MainWindow(QMainWindow):
         else:
             self._quit_app()
 
-    def _quit_app(self, reason: str = "app_user_exit") -> None:
+    def _quit_app(self, reason: str = "app_user_exit", wait_ms: int = 8000) -> None:
         if self._really_quit:
             return
         self._really_quit = True
         reason_code = normalize_reason(reason, "app_user_exit")
         self._heartbeat_timer.stop()
         self._remove_session_filter()
+        self._quit_server.close()
+        if self._update_thread is not None and self._update_thread.isRunning():
+            self._update_thread.terminate()
+            self._update_thread.wait(1500)
+        self._update_thread = None
+        stuck = self._stop_workers_blocking(wait_ms)
+        if stuck:
+            stuck_msg = t("log.workers_stuck", names=", ".join(stuck))
+            try:
+                self.db.add("", "PLC Logger", "error", "app", stuck_msg)
+                self._log_line("SYS", stuck_msg, "error")
+            except Exception:  # noqa: BLE001
+                pass
+        self._engine_lease.release()
         try:
             end_session("app", reason_code, self._session_started_at)
         except Exception:  # noqa: BLE001
@@ -1016,16 +1079,6 @@ class MainWindow(QMainWindow):
             self._log_line("SYS", message, level)
         except Exception:  # noqa: BLE001
             pass
-        self._quit_server.close()
-        if self._update_thread is not None and self._update_thread.isRunning():
-            self._update_thread.terminate()
-            self._update_thread.wait(1500)
-        self._update_thread = None
-        for worker in list(self.workers.values()):
-            worker.stop()
-        for worker in list(self.workers.values()):
-            worker.wait(8000)
-        self.workers.clear()
         self._save_column_widths()
         self._save_stats()
         self._config_timer.stop()

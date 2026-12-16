@@ -99,6 +99,11 @@ def deadband_passes(
     return False
 
 
+def _opcua_session_timeout(timeout_s: float) -> int:
+    """Keeps the OPC UA session alive well beyond a single request timeout."""
+    return min(3600000, max(60000, int(max(0.5, float(timeout_s)) * 10) * 1000))
+
+
 def _opcua_good(code) -> bool:
     try:
         return int(code) < 0x40000000
@@ -254,8 +259,8 @@ class PlcWorker(QThread):
         finally:
             try:
                 self._writer.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                self._log("error", "storage", t("log.storage_failed", exc=exc))
             self._log("info", "app", t("log.stopped", name=self.plc.name))
             self._set_state("stopped", t("state.stopped"))
 
@@ -361,6 +366,7 @@ class PlcWorker(QThread):
                 states[trigger.name] = bool(
                     self._read_s7_tag(client, Areas, trigger.address, "Bool")
                 )
+                self._trigger_errors.discard(trigger.name)
             except Exception as exc:  # noqa: BLE001
                 failures += 1
                 if trigger.name not in self._trigger_errors:
@@ -391,6 +397,7 @@ class PlcWorker(QThread):
                         self.plc.modbus_order,
                     )
                 )
+                self._trigger_errors.discard(trigger.name)
             except Exception as exc:  # noqa: BLE001
                 failures += 1
                 if trigger.name not in self._trigger_errors:
@@ -416,6 +423,7 @@ class PlcWorker(QThread):
             try:
                 node = client.get_node(trigger.address)
                 states[trigger.name] = bool(await node.read_value())
+                self._trigger_errors.discard(trigger.name)
             except Exception as exc:  # noqa: BLE001
                 failures += 1
                 if trigger.name not in self._trigger_errors:
@@ -465,6 +473,16 @@ class PlcWorker(QThread):
         else:
             delay = max(0.05, sched.interval_seconds() - elapsed)
         return self._sleep_sync(delay)
+
+    async def _wait_initial_async(self) -> bool:
+        if self.plc.schedule.mode != "monthly":
+            return True
+        delay = self.plc.schedule.next_delay(calendar=self.calendar)
+        if delay > 1:
+            self._set_state(
+                "connected", t("state.waiting", when=self._when_text(delay))
+            )
+        return await self._sleep_async(delay)
 
     def _when_text(self, delay: float) -> str:
         when = now_tehran() + timedelta(seconds=delay)
@@ -645,6 +663,7 @@ class PlcWorker(QThread):
                     client, Areas, tag.address, tag.dtype, tag.length
                 )
                 values[tag.name] = self.scale_value(tag, raw)
+                self._tag_errors.discard(tag.name)
             except Exception as exc:  # noqa: BLE001
                 failures += 1
                 self._read_errors.add(tag.name)
@@ -791,6 +810,7 @@ class PlcWorker(QThread):
             try:
                 raw = read_tag(client, tag, self.plc.modbus_order)
                 values[tag.name] = self.scale_value(tag, raw)
+                self._tag_errors.discard(tag.name)
             except Exception as exc:  # noqa: BLE001
                 failures += 1
                 self._read_errors.add(tag.name)
@@ -819,7 +839,7 @@ class PlcWorker(QThread):
             client = None
             try:
                 client = Client(url=self.plc.opcua_url, timeout=self.plc.timeout_s)
-                client.session_timeout = int(max(self.plc.timeout_s, 1) * 1000)
+                client.session_timeout = _opcua_session_timeout(self.plc.timeout_s)
                 if self.plc.opcua_user:
                     client.set_user(self.plc.opcua_user)
                     client.set_password(self.plc.opcua_password or "")
@@ -840,7 +860,7 @@ class PlcWorker(QThread):
                 self._last_published = None
                 first = True
                 while not self._stop.is_set():
-                    if first and not self._wait_initial():
+                    if first and not await self._wait_initial_async():
                         break
                     started = time.monotonic()
                     forced = self._force_sample.is_set()
@@ -927,11 +947,14 @@ class PlcWorker(QThread):
                 data = await node.read_data_value()
                 if not _opcua_good(getattr(data, "StatusCode", 0)):
                     self._read_errors.add(tag.name)
+                    values[tag.name] = None
+                    continue
                 variant = getattr(data, "Value", None)
                 raw = variant.Value if variant is not None else None
                 if tag.dtype == "String":
                     raw = _opcua_text(raw)
                 values[tag.name] = self.scale_value(tag, raw)
+                self._tag_errors.discard(tag.name)
             except Exception as exc:  # noqa: BLE001
                 failures += 1
                 self._read_errors.add(tag.name)
@@ -1016,7 +1039,7 @@ class PlcWorker(QThread):
             from asyncua import Client
 
             client = Client(url=plc.opcua_url, timeout=plc.timeout_s)
-            client.session_timeout = int(max(plc.timeout_s, 1) * 1000)
+            client.session_timeout = _opcua_session_timeout(plc.timeout_s)
             if plc.opcua_user:
                 client.set_user(plc.opcua_user)
                 client.set_password(plc.opcua_password or "")

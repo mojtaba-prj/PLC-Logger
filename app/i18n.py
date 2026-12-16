@@ -21,6 +21,16 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "app.quit": ("Quit", "خروج"),
     "app.start_all": ("Start all", "شروع همه"),
     "app.stop_all": ("Stop all", "توقف همه"),
+    "engine.busy": (
+        "Logging is already running in another instance{owner}. Close it or stop the service before starting the engine here.",
+        "ثبت داده در نمونهٔ دیگری{owner} در حال اجراست. پیش از شروع موتور در اینجا، آن را ببندید یا سرویس را متوقف کنید.",
+    ),
+    "engine.owner_service": (" (Windows service)", " (سرویس ویندوز)"),
+    "engine.owner_app": (" (another PLC Logger window)", " (پنجرهٔ دیگری از PLC Logger)"),
+    "app.quit_pipe_failed": (
+        "Could not open the control pipe; external --quit/--show commands may not reach this window.",
+        "باز کردن کانال کنترل ناموفق بود؛ ممکن است فرمان‌های --quit/--show از نمونه‌های دیگر به این پنجره نرسد.",
+    ),
     # ---------------------------------------------------------------------- stats
     "stats.total": ("PLCs", "تعداد PLC"),
     "stats.connected": ("Connected", "متصل"),
@@ -136,6 +146,10 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "اتصال برقرار شد؛ گپ {s} ثانیه‌ای در اکسل علامت‌گذاری شد",
     ),
     "log.storage_failed": ("Excel storage error: {exc}", "خطای ذخیره در اکسل: {exc}"),
+    "log.workers_stuck": (
+        "Workers did not stop in time: {names}",
+        "کارگرها در زمان مقرر متوقف نشدند: {names}",
+    ),
     "log.new_plc": ("PLC created", "PLC جدید تعریف شد"),
     "log.edit_plc": ("PLC settings updated", "تنظیمات PLC ویرایش شد"),
     "log.del_plc": ("PLC deleted", "PLC حذف شد"),
@@ -503,6 +517,10 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "Cannot write the Google Sheets outbox file: {exc}",
         "نوشتن فایل صف گوگل شیت ممکن نشد: {exc}",
     ),
+    "gsheet.outbox_dropped": (
+        "Google Sheets outbox is unavailable; {n} row(s) could not be queued for retry",
+        "صف دیسکی گوگل شیت در دسترس نیست؛ {n} سطر برای ارسال مجدد ذخیره نشد",
+    ),
     "storage.hint": (
         "Each PLC is stored in its own folder. The recommended monthly mode creates one "
         "Excel file per Jalali month with one sheet per day. New sheets/files are created "
@@ -534,6 +552,10 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "excel.spool_restored": (
         "{n} buffered sample(s) found in {path}; writing them back to Excel",
         "{n} نمونهٔ بافر‌شده در {path} پیدا شد؛ در حال بازنویسی در اکسل",
+    ),
+    "excel.spool_skipped": (
+        "Skipped {n} damaged line(s) while restoring pending data: {path}",
+        "{n} خط خراب هنگام بازیابی داده‌های در انتظار نادیده گرفته شد: {path}",
     ),
     "excel.spool_error": (
         "Could not write the temporary buffer {path}: {exc}",
@@ -574,6 +596,10 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "err.modbus_string_area": (
         "String tags need a register area (HR or IR) without a bit suffix: {addr}",
         "تگ String به ناحیهٔ رجیستری (HR یا IR) بدون پسوند بیت نیاز دارد: {addr}",
+    ),
+    "err.modbus_bit_dtype": (
+        "A bit suffix (e.g. HR:10.3) is only valid for Bool tags: {addr}",
+        "پسوند بیت (مثلاً HR:10.3) فقط برای تگ‌های Bool معتبر است: {addr}",
     ),
     "err.modbus_addr": (
         "Invalid Modbus address: {addr}",
@@ -671,6 +697,14 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "پشتیبان بازیابی شد. پنجره برای اعمال تنظیمات دوباره بارگذاری می‌شود.",
     ),
     "backup.invalid": ("Invalid backup file: {exc}", "فایل پشتیبان نامعتبر است: {exc}"),
+    "store.corrupt": (
+        "Config file could not be read and was kept at {path}: {exc}",
+        "فایل تنظیمات خوانده نشد و در {path} نگه داشته شد: {exc}",
+    ),
+    "store.corrupt_restored": (
+        "Config file was damaged; settings were restored from the last good backup. Damaged copy kept at {path}",
+        "فایل تنظیمات آسیب دیده بود؛ تنظیمات از آخرین پشتیبان سالم بازیابی شد. نسخهٔ آسیب‌دیده در {path} نگه داشته شد",
+    ),
     # ------------------------------------------------------------- Windows service
     "service.group": ("Windows service", "سرویس ویندوز"),
     "service.status": ("Status:", "وضعیت:"),
@@ -690,6 +724,14 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "خروج کاربر نیز اجرا می‌ماند. نصب، شروع، توقف و حذف نیاز به دسترسی Administrator دارد.",
     ),
     "service.error": ("Service operation failed: {msg}", "عملیات سرویس ناموفق بود: {msg}"),
+    "service.start_timeout": (
+        "Service did not reach the running state in time",
+        "سرویس در زمان مقرر به وضعیت اجرا نرسید",
+    ),
+    "service.stop_timeout": (
+        "Service did not reach the stopped state in time",
+        "سرویس در زمان مقرر متوقف نشد",
+    ),
     "service.unavailable": (
         "pywin32 is not installed; service features are unavailable.",
         "pywin32 نصب نیست؛ امکانات سرویس در دسترس نیست.",

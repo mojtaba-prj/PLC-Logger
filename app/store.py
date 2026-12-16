@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -12,9 +13,26 @@ from .models import PlcConfig, Settings
 
 APP_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "PLCLogger"
 CONFIG_PATH = APP_DIR / "config.json"
+CONFIG_BAK_PATH = APP_DIR / "config.json.bak"
 STATS_PATH = APP_DIR / "stats.json"
 DB_PATH = APP_DIR / "history.db"
 CERTS_DIR = APP_DIR / "certs"
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 @dataclass
@@ -69,11 +87,8 @@ def load_runtime_stats(path: Path | None = None) -> RuntimeStats:
 def save_runtime_stats(stats: RuntimeStats, path: Path | None = None) -> None:
     target = path or STATS_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(
-        json.dumps(stats.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    os.replace(tmp, target)
+    data = json.dumps(stats.to_dict(), ensure_ascii=False, indent=2).encode("utf-8")
+    _atomic_write(target, data)
 
 
 def default_data_root() -> str:
@@ -88,6 +103,27 @@ class Store:
         self.plcs: list[PlcConfig] = []
         self.settings = Settings()
         self.stats = RuntimeStats()
+        self.load_error = ""
+        self.corrupt_copy = ""
+        self.restored_from_backup = False
+
+    @staticmethod
+    def _parse_config(path: Path) -> tuple[Settings, list[PlcConfig]]:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("config root is not an object")
+        raw_plcs = data.get("plcs")
+        if raw_plcs is None:
+            raw_plcs = []
+        if not isinstance(raw_plcs, list):
+            raise ValueError("plcs is not a list")
+        settings = Settings.from_dict(data.get("settings") or {})
+        plcs = [
+            PlcConfig.from_dict(d)
+            for d in raw_plcs
+            if isinstance(d, dict)
+        ]
+        return settings, plcs
 
     @classmethod
     def load(cls) -> "Store":
@@ -95,16 +131,9 @@ class Store:
         APP_DIR.mkdir(parents=True, exist_ok=True)
         if CONFIG_PATH.exists():
             try:
-                data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-                s.settings = Settings.from_dict(data.get("settings") or {})
-                s.plcs = [
-                    PlcConfig.from_dict(d)
-                    for d in data.get("plcs") or []
-                    if isinstance(d, dict)
-                ]
-            except (OSError, ValueError):
-                s.plcs = []
-                s.settings = Settings()
+                s.settings, s.plcs = cls._parse_config(CONFIG_PATH)
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                s._recover_corrupt_config(exc)
         else:
             s.plcs = [PlcConfig.new_sample()]
             s.save()
@@ -112,6 +141,30 @@ class Store:
         if not s.settings.data_root:
             s.settings.data_root = default_data_root()
         return s
+
+    def _recover_corrupt_config(self, exc: Exception) -> None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        corrupt = CONFIG_PATH.with_name(f"config.corrupt-{stamp}.json")
+        try:
+            shutil.copy2(CONFIG_PATH, corrupt)
+            self.corrupt_copy = str(corrupt)
+        except OSError:
+            self.corrupt_copy = str(CONFIG_PATH)
+        restored = False
+        if CONFIG_BAK_PATH.exists():
+            try:
+                self.settings, self.plcs = self._parse_config(CONFIG_BAK_PATH)
+                _atomic_write(CONFIG_PATH, CONFIG_BAK_PATH.read_bytes())
+                restored = True
+            except (OSError, ValueError, TypeError, AttributeError):
+                restored = False
+        if restored:
+            self.restored_from_backup = True
+            self.load_error = t("store.corrupt_restored", path=corrupt)
+            return
+        self.settings = Settings()
+        self.plcs = []
+        self.load_error = t("store.corrupt", path=corrupt, exc=exc)
 
     def save_stats(self) -> None:
         save_runtime_stats(self.stats)
@@ -122,9 +175,14 @@ class Store:
             "settings": self.settings.to_dict(),
             "plcs": [p.to_dict() for p in self.plcs],
         }
-        tmp = CONFIG_PATH.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, CONFIG_PATH)
+        data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        if CONFIG_PATH.exists():
+            try:
+                self._parse_config(CONFIG_PATH)
+                _atomic_write(CONFIG_BAK_PATH, CONFIG_PATH.read_bytes())
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        _atomic_write(CONFIG_PATH, data)
 
     def plc_by_id(self, plc_id: str) -> PlcConfig | None:
         for p in self.plcs:

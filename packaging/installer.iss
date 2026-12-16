@@ -3,7 +3,7 @@
 ;              ISCC packaging/installer.iss
 
 #define MyAppName "PLC Logger"
-#define MyAppVersion "1.4.4"
+#define MyAppVersion "1.4.5"
 #define MyAppPublisher "Mojtaba Hosseini"
 #define MyAppURL "https://github.com/mojtaba-prj/PLC-Logger"
 #define MyAppExeName "PLCLogger.exe"
@@ -31,7 +31,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=1.4.4.0
+VersionInfoVersion=1.4.5.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
@@ -90,19 +90,13 @@ begin
   Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--quit', '',
     SW_HIDE, ewWaitUntilTerminated, ResultCode);
   I := 0;
-  while (I < 30) and IsAppRunning() do
+  while (I < 60) and IsAppRunning() do
   begin
     Sleep(500);
     I := I + 1;
   end;
 
+  { Never force-kill: an abrupt stop can interrupt the final Excel save. }
   if IsAppRunning() then
-  begin
-    Exec(ExpandConstant('{sys}\taskkill.exe'),
-      '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(800);
-  end;
-
-  if IsAppRunning() then
-    Result := 'PLC Logger could not be closed. Close it from the tray and run Setup again.';
+    Result := 'PLC Logger is still saving data or is busy. Close it from the tray (or wait until saving finishes) and run Setup again.';
 end;

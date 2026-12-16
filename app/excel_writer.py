@@ -46,6 +46,22 @@ def _disk_full(exc: BaseException) -> bool:
     )
 
 
+def _atomic_write(path: Path, data: bytes) -> None:
+    tmp = Path(str(path) + ".tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def safe_filename(name: str) -> str:
     return _INVALID_FS.sub("_", name).strip(" .") or "PLC"
 
@@ -125,8 +141,14 @@ class ExcelWriter:
             self._pending.append(
                 (when or datetime.now(TEHRAN), values, quality, note)
             )
-            self._drain()
-            self._maybe_flush()
+            try:
+                self._drain()
+                self._maybe_flush()
+            except Exception as exc:  # noqa: BLE001 - a sample must never be lost
+                self._log(
+                    t("storage.save_failed", path=self._path or self.dir, exc=exc)
+                )
+                self._save_spool()
 
     def append_gap(self, start: datetime, end: datetime) -> None:
         seconds = max(0.0, (end - start).total_seconds())
@@ -134,8 +156,14 @@ class ExcelWriter:
             self._pending.append(
                 (end, {}, "Gap", f"gap {seconds:.0f}s")
             )
-            self._drain()
-            self._maybe_flush()
+            try:
+                self._drain()
+                self._maybe_flush()
+            except Exception as exc:  # noqa: BLE001 - a gap row must never be lost
+                self._log(
+                    t("storage.save_failed", path=self._path or self.dir, exc=exc)
+                )
+                self._save_spool()
 
     def _write_sample(
         self, when: datetime, values: dict[str, Any], quality: str, note: str
@@ -179,21 +207,27 @@ class ExcelWriter:
         if max_rows > 0 and self._rows_in_sheet >= max_rows:
             self._need_new_sheet = True
 
-    def _drain(self) -> None:
+    def _drain(self) -> bool:
         if not self._spool_loaded:
             self._load_spool()
-        if not self._flush_raw():
-            return
-        while self._pending:
-            when, values, quality, note = self._pending[0]
-            try:
-                self._write_sample(when, values, quality, note)
-            except PermissionError:
-                self._locked()
-                return
-            self._pending.pop(0)
-            self._lock_warned = False
-            self._spool_saved = False
+        try:
+            if not self._flush_raw():
+                return False
+            while self._pending:
+                when, values, quality, note = self._pending[0]
+                try:
+                    self._write_sample(when, values, quality, note)
+                except PermissionError:
+                    self._locked()
+                    return False
+                self._pending.pop(0)
+                self._lock_warned = False
+                self._spool_saved = False
+        except Exception as exc:  # noqa: BLE001 - keep samples buffered/spooled
+            self._log(t("storage.save_failed", path=self._path or self.dir, exc=exc))
+            self._save_spool()
+            return False
+        return True
 
     def flush(self, force: bool = False) -> None:
         with self._lock:
@@ -202,10 +236,14 @@ class ExcelWriter:
 
     def close(self) -> None:
         with self._lock:
-            self._drain()
-            if self._pending:
-                self._save_spool()
-            self._save_close()
+            try:
+                self._drain()
+                self._save_close()
+            except Exception as exc:  # noqa: BLE001
+                self._log(t("storage.save_failed", path=self._path or self.dir, exc=exc))
+            finally:
+                if self._pending or self._raw_queue or self._unsaved:
+                    self._save_spool()
         if self._gsync is not None:
             self._gsync.close()
 
@@ -215,9 +253,11 @@ class ExcelWriter:
         Older rotated files are skipped so a long history does not turn a
         reconnect into hundreds of Google requests.
         """
+        # Disk I/O must not run under self._lock: holding it stalls appends.
+        live_path: Optional[Path] = None
+        live_sheets: list[dict[str, Any]] = []
         with self._lock:
             self._drain()
-            self._save()
             paths = sorted(self._touched)
             if not paths:
                 try:
@@ -230,41 +270,57 @@ class ExcelWriter:
                         paths = [max(files, key=lambda p: p.stat().st_mtime_ns)]
                 except OSError:
                     paths = []
+            if self._wb is not None and self._path is not None:
+                live_path = self._path
+                for ws in self._wb.worksheets:
+                    payload = self._sheet_payload(self._path, ws)
+                    if payload is not None:
+                        live_sheets.append(payload)
         sheets: list[dict[str, Any]] = []
         for path in paths:
+            if live_path is not None and path == live_path:
+                sheets.extend(live_sheets)
+                continue
             try:
                 wb = load_workbook(path, read_only=True, data_only=True)
             except Exception:  # noqa: BLE001 - skip locked or damaged files
                 continue
             try:
                 for ws in wb.worksheets:
-                    rows_iter = ws.iter_rows(values_only=True)
-                    header = next(rows_iter, None)
-                    if header is None:
-                        continue
-                    headers = ["" if v is None else str(v) for v in header]
-                    while headers and headers[-1] == "":
-                        headers.pop()
-                    if not headers:
-                        continue
-                    rows: list[list[Any]] = []
-                    for raw in rows_iter:
-                        row = list(raw[: len(headers)])
-                        if any(v is not None and v != "" for v in row):
-                            rows.append(row)
-                    sheets.append(
-                        {
-                            "file": path.name,
-                            "sheet": ws.title,
-                            "headers": headers,
-                            "rows": rows,
-                        }
-                    )
+                    payload = self._sheet_payload(path, ws)
+                    if payload is not None:
+                        sheets.append(payload)
             except Exception:  # noqa: BLE001 - keep other sheets/files
                 continue
             finally:
                 wb.close()
         return sheets
+
+    @staticmethod
+    def _sheet_payload(path: Path, ws: Any) -> Optional[dict[str, Any]]:
+        try:
+            rows_iter = ws.iter_rows(values_only=True)
+            header = next(rows_iter, None)
+            if header is None:
+                return None
+            headers = ["" if v is None else str(v) for v in header]
+            while headers and headers[-1] == "":
+                headers.pop()
+            if not headers:
+                return None
+            rows: list[list[Any]] = []
+            for raw in rows_iter:
+                row = list(raw[: len(headers)])
+                if any(v is not None and v != "" for v in row):
+                    rows.append(row)
+            return {
+                "file": path.name,
+                "sheet": ws.title,
+                "headers": headers,
+                "rows": rows,
+            }
+        except Exception:  # noqa: BLE001 - keep other sheets/files
+            return None
 
     # ----------------------------------------------------------------- private
     def _pattern_stem(self, when: datetime) -> str:
@@ -484,16 +540,7 @@ class ExcelWriter:
     def _write_file(self) -> None:
         data = BytesIO()
         self._wb.save(data)
-        tmp = Path(str(self._path) + ".tmp")
-        try:
-            tmp.write_bytes(data.getvalue())
-            os.replace(tmp, self._path)
-        except BaseException:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
+        _atomic_write(self._path, data.getvalue())
 
     def _save(self) -> None:
         if not self._dirty or self._wb is None or self._path is None:
@@ -568,23 +615,25 @@ class ExcelWriter:
     def _spool_entries(self) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
         for item in self._raw_queue:
-            entries.append(
-                {
-                    "raw": True,
-                    "path": self._spool_path_rel(Path(item["path"])),
-                    "sheet": item["sheet"],
-                    "row": item["row"],
-                }
-            )
+            entry: dict[str, Any] = {
+                "raw": True,
+                "path": self._spool_path_rel(Path(item["path"])),
+                "sheet": item["sheet"],
+                "row": item["row"],
+            }
+            if item.get("tag_columns"):
+                entry["tag_columns"] = list(item["tag_columns"])
+            entries.append(entry)
         for path, title, row in self._unsaved:
-            entries.append(
-                {
-                    "raw": True,
-                    "path": self._spool_path_rel(path),
-                    "sheet": title,
-                    "row": row,
-                }
-            )
+            entry = {
+                "raw": True,
+                "path": self._spool_path_rel(path),
+                "sheet": title,
+                "row": row,
+            }
+            if self._tag_columns:
+                entry["tag_columns"] = list(self._tag_columns)
+            entries.append(entry)
         for when, values, quality, note in self._pending:
             entries.append(
                 {
@@ -607,9 +656,7 @@ class ExcelWriter:
         )
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
-            tmp = self._spool.with_name(self._spool.name + ".tmp")
-            tmp.write_text(data, encoding="utf-8")
-            os.replace(tmp, self._spool)
+            _atomic_write(self._spool, data.encode("utf-8"))
         except OSError as exc:
             self._log(t("excel.spool_error", path=self._spool, exc=exc))
             return
@@ -628,32 +675,46 @@ class ExcelWriter:
         self._spool_loaded = True
         try:
             text = self._spool.read_text(encoding="utf-8")
+            mtime = self._spool.stat().st_mtime
         except OSError:
             return
+        try:
+            fallback_when = datetime.fromtimestamp(mtime, tz=TEHRAN)
+        except (OverflowError, OSError, ValueError):
+            fallback_when = datetime.now(TEHRAN)
         raws: list[dict[str, Any]] = []
         pending: list[tuple[datetime, dict[str, Any], str, str]] = []
+        skipped = 0
         for line in text.splitlines():
             if not line.strip():
                 continue
             try:
                 entry = json.loads(line)
             except ValueError:
+                skipped += 1
                 continue
             if not isinstance(entry, dict):
+                skipped += 1
                 continue
             if entry.get("raw"):
+                raw_tags = entry.get("tag_columns")
                 raws.append(
                     {
                         "path": Path(str(entry.get("path") or "")),
                         "sheet": str(entry.get("sheet") or "data"),
                         "row": list(entry.get("row") or []),
+                        "tag_columns": (
+                            [str(v) for v in raw_tags]
+                            if isinstance(raw_tags, list)
+                            else None
+                        ),
                     }
                 )
             elif isinstance(entry.get("values"), dict):
                 try:
                     when = datetime.fromisoformat(str(entry.get("when")))
                 except ValueError:
-                    when = datetime.now(TEHRAN)
+                    when = fallback_when
                 pending.append(
                     (
                         when,
@@ -662,10 +723,42 @@ class ExcelWriter:
                         str(entry.get("note") or ""),
                     )
                 )
+            else:
+                skipped += 1
         self._raw_queue = raws + self._raw_queue
         self._pending = pending + self._pending
+        if skipped:
+            self._log(
+                t("excel.spool_skipped", n=skipped, path=self._spool)
+            )
         if raws or pending:
             self._log(t("excel.spool_restored", n=len(raws) + len(pending), path=self._spool))
+
+    def _align_raw_row(
+        self, row: list[Any], old_tags: Optional[list[str]]
+    ) -> list[Any]:
+        meta_n = 4
+        expected = 2 + len(self._tag_columns) + meta_n
+        if len(row) == expected and (
+            old_tags is None or list(old_tags) == list(self._tag_columns)
+        ):
+            return row
+        if len(row) < 2 + meta_n:
+            return row
+        head = list(row[:2])
+        meta = list(row[-meta_n:])
+        old_count = len(row) - 2 - meta_n
+        old_vals = list(row[2 : 2 + old_count])
+        new_vals: list[Optional[Any]] = [None] * len(self._tag_columns)
+        if old_tags:
+            positions = {name: i for i, name in enumerate(self._tag_columns)}
+            for i, name in enumerate(old_tags[:old_count]):
+                target = positions.get(name)
+                if target is not None:
+                    new_vals[target] = old_vals[i]
+        elif old_count == len(self._tag_columns):
+            new_vals = old_vals
+        return head + new_vals + meta
 
     def _flush_raw(self) -> bool:
         while self._raw_queue:
@@ -677,12 +770,17 @@ class ExcelWriter:
             row = list(item["row"])
             try:
                 self._open(path, title)
+                row = self._align_raw_row(row, item.get("tag_columns"))
                 self._ws.append(row)
                 self._rows_in_sheet += 1
                 self._dirty = True
                 self._unsaved.append((path, title, row))
             except PermissionError:
                 self._locked()
+                return False
+            except Exception as exc:  # noqa: BLE001
+                self._log(t("storage.save_failed", path=path, exc=exc))
+                self._save_spool()
                 return False
             self._raw_queue.pop(0)
         return True

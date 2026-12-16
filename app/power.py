@@ -14,7 +14,6 @@ def prevent_sleep(enable: bool) -> bool:
         import ctypes
 
         flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if enable else 0)
-        ctypes.windll.kernel32.SetThreadExecutionState(flags)
-        return True
+        return bool(ctypes.windll.kernel32.SetThreadExecutionState(flags))
     except Exception:  # noqa: BLE001
         return False

@@ -26,7 +26,9 @@ _OUTBOX_BATCH = 500
 _SYNC_CHUNK = 500
 _SYNC_RETRY_S = 60.0
 _MISSING = object()
+_STOP = object()
 _MAX_RESPONSE = 64 * 1024
+_DROP_LOG_EVERY_S = 60.0
 _USER_AGENT = "PLCLogger/1.1"
 
 
@@ -237,13 +239,23 @@ class GoogleSheetSync:
         self._outbox_lock = threading.Lock()
         self._outbox_warned = False
         self._disk_warned = False
+        self._dropped_rows = 0
+        self._dropped_at = 0.0
         self._flushing = False
+        self._inflight: list[dict] = []
+        self._inflight_claimed = False
         self._retry_at = 0.0
         self._source = source
         self._sync_needed = source is not None
         self._syncing = False
         self._sync_at = 0.0
         self._sync_old_warned = False
+        self._closed = False
+        self._outbox_queue: queue.Queue = queue.Queue()
+        self._outbox_thread = threading.Thread(
+            target=self._outbox_run, name="gsheet-outbox", daemon=True
+        )
+        self._outbox_thread.start()
         self._thread = threading.Thread(
             target=self._run, name="gsheet-sync", daemon=True
         )
@@ -259,11 +271,13 @@ class GoogleSheetSync:
         try:
             self._queue.put_nowait(payload)
         except queue.Full:
-            self._persist([payload])
+            # Disk I/O must never block the PLC thread.
+            self._submit_persist([payload])
 
     def close(self) -> None:
-        if not self.enabled:
+        if not self.enabled or self._closed:
             return
+        self._closed = True
         self._stop.set()
         leftovers: list[dict] = []
         while True:
@@ -271,11 +285,60 @@ class GoogleSheetSync:
                 leftovers.append(self._queue.get_nowait())
             except queue.Empty:
                 break
+        self._thread.join(timeout=3.0)
+        inflight: list[dict] = []
+        with self._lock:
+            if self._inflight and self._thread.is_alive():
+                inflight = self._inflight
+                self._inflight = []
+                self._inflight_claimed = True
         if leftovers:
             self._persist(leftovers)
-        self._thread.join(timeout=3.0)
+        if inflight:
+            self._persist(inflight)
+        self._outbox_queue.put(_STOP)
+        self._outbox_thread.join(timeout=5.0)
+        if self._outbox_thread.is_alive():
+            pending: list[dict] = []
+            while True:
+                try:
+                    item = self._outbox_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is not _STOP and item:
+                    pending.extend(item)
+            if pending:
+                self._persist(pending)
 
     # ----------------------------------------------------------------- private
+    def _outbox_run(self) -> None:
+        while True:
+            item = self._outbox_queue.get()
+            if item is _STOP:
+                return
+            try:
+                self._persist(item)
+            except Exception as exc:  # noqa: BLE001 - keep the writer alive
+                self._log(t("gsheet.failed", exc=exc))
+
+    def _submit_persist(self, items: list[dict]) -> None:
+        if not items:
+            return
+        self._outbox_queue.put(self._stamped(items))
+
+    def _stamped(self, items: list[dict]) -> list[dict]:
+        out: list[dict] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("batch_id"):
+                out.append(item)
+            else:
+                copy = dict(item)
+                copy["batch_id"] = uuid.uuid4().hex
+                out.append(copy)
+        return out
+
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
@@ -292,38 +355,76 @@ class GoogleSheetSync:
                 except queue.Empty:
                     break
             try:
-                ok = self._post_batch(batch)
+                groups = self._group_items(batch)
+                plans = [
+                    self._plan_group(file_name, sheet, items)
+                    for (file_name, sheet), items in groups.items()
+                ]
+                inflight_items = [
+                    item for _, stamped in plans for item in stamped
+                ]
+                with self._lock:
+                    self._inflight = inflight_items
+                    self._inflight_claimed = False
+                ok = True
+                failed: list[dict] = []
+                for payload, stamped in plans:
+                    if not self._post(payload):
+                        ok = False
+                        failed.extend(stamped)
             except Exception as exc:  # noqa: BLE001 - keep the sync thread alive
                 self._log(t("gsheet.failed", exc=exc))
                 ok = False
-            if not ok:
-                self._persist(batch)
+                failed = batch
+                with self._lock:
+                    if not self._inflight or not self._inflight_claimed:
+                        self._inflight = []
+            with self._lock:
+                claimed = self._inflight_claimed
+                self._inflight = []
+                self._inflight_claimed = False
+            if not ok and not claimed:
+                self._persist(failed)
                 self._retry_at = time.monotonic() + _OUTBOX_RETRY_S
             if self._outbox is not None and time.monotonic() >= self._retry_at:
                 self._flush_outbox()
 
-    def _post_batch(self, batch: list[dict]) -> bool:
+    def _group_items(self, batch: list[dict]) -> dict[tuple[str, str], list[dict]]:
         groups: dict[tuple[str, str], list[dict]] = {}
         for item in batch:
-            key = (item.get("file", ""), item.get("sheet", ""))
+            if not isinstance(item, dict):
+                continue
+            key = (str(item.get("file", "")), str(item.get("sheet", "")))
             groups.setdefault(key, []).append(item)
-        ok = True
-        for (file_name, sheet), items in groups.items():
-            payload = {
-                "token": self.token,
-                "file": file_name,
-                "sheet": sheet,
-                "headers": items[0].get("headers", []),
-                "rows": [row for item in items for row in item.get("rows", [])],
-                "max_rows": self.max_rows,
-            }
-            if not self._post(payload):
-                ok = False
-        return ok
+        return groups
+
+    def _plan_group(
+        self, file_name: str, sheet: str, items: list[dict]
+    ) -> tuple[dict, list[dict]]:
+        batch_id = next(
+            (str(item["batch_id"]) for item in items if item.get("batch_id")),
+            "",
+        ) or uuid.uuid4().hex
+        stamped: list[dict] = []
+        for item in items:
+            copy = dict(item)
+            copy["batch_id"] = batch_id
+            stamped.append(copy)
+        payload = {
+            "token": self.token,
+            "file": file_name,
+            "sheet": sheet,
+            "headers": items[0].get("headers", []),
+            "rows": [row for item in items for row in item.get("rows", [])],
+            "max_rows": self.max_rows,
+            "batch_id": batch_id,
+        }
+        return payload, stamped
 
     def _post(self, payload: dict) -> bool:
         payload = dict(payload)
-        payload["batch_id"] = uuid.uuid4().hex
+        if not payload.get("batch_id"):
+            payload["batch_id"] = uuid.uuid4().hex
         error: Exception | None = None
         created_name = ""
         created_url = ""
@@ -517,10 +618,17 @@ class GoogleSheetSync:
     def _persist(self, items: list[dict]) -> None:
         if not items:
             return
+        items = self._stamped(items)
+        if not items:
+            return
         if self._outbox is None:
-            if not self._disk_warned:
-                self._disk_warned = True
-                self._log(t("gsheet.outbox_disk", exc="no outbox path"))
+            self._dropped_rows += sum(
+                len(item.get("rows", [])) for item in items
+            )
+            now = time.monotonic()
+            if self._dropped_at == 0.0 or now - self._dropped_at >= _DROP_LOG_EVERY_S:
+                self._dropped_at = now
+                self._log(t("gsheet.outbox_dropped", n=self._dropped_rows))
             return
         rows = sum(len(item.get("rows", [])) for item in items)
         data = "".join(
@@ -530,8 +638,12 @@ class GoogleSheetSync:
             try:
                 self._outbox.parent.mkdir(parents=True, exist_ok=True)
                 self._trim_locked(len(data))
-                with open(self._outbox, "a", encoding="utf-8") as fh:
+                with open(
+                    self._outbox, "a", encoding="utf-8", newline="\n"
+                ) as fh:
                     fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
                 self._disk_warned = False
             except OSError as exc:
                 if not self._disk_warned:
@@ -567,10 +679,20 @@ class GoogleSheetSync:
             keep.append(raw)
             kept += line_bytes
         keep.reverse()
-        payload = "".join(line + "\n" for line in keep)
         tmp = self._outbox.with_name(self._outbox.name + ".tmp")
-        tmp.write_text(payload, encoding="utf-8")
-        os.replace(tmp, self._outbox)
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                for line in keep:
+                    fh.write(line + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self._outbox)
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
         if dropped:
             self._log(
                 t(
@@ -593,45 +715,73 @@ class GoogleSheetSync:
                 return
             batch_lines = lines[:_OUTBOX_BATCH]
             self._flushing = True
-        items: list[dict] = []
-        for raw in batch_lines:
+        groups: dict[tuple[str, str], list[tuple[int, dict]]] = {}
+        succeeded: set[int] = set()
+        for index, raw in enumerate(batch_lines):
             try:
                 payload = json.loads(raw)
             except ValueError:
+                succeeded.add(index)
                 continue
-            if isinstance(payload, dict):
-                items.append(payload)
+            if not isinstance(payload, dict):
+                succeeded.add(index)
+                continue
+            key = (str(payload.get("file", "")), str(payload.get("sheet", "")))
+            groups.setdefault(key, []).append((index, payload))
+        replacements: dict[int, str] = {}
+        failed = False
         try:
-            success = self._post_batch(items) if items else True
+            for (file_name, sheet), members in groups.items():
+                payload, stamped = self._plan_group(
+                    file_name, sheet, [item for _, item in members]
+                )
+                if self._post(payload):
+                    succeeded.update(index for index, _ in members)
+                else:
+                    failed = True
+                    for (index, _), item in zip(members, stamped):
+                        replacements[index] = json.dumps(
+                            item, ensure_ascii=False
+                        )
         except Exception as exc:  # noqa: BLE001 - keep the sync thread alive
             self._log(t("gsheet.failed", exc=exc))
-            success = False
+            failed = True
+        remaining: list[str] = []
         with self._outbox_lock:
-            self._flushing = False
-            if success:
-                try:
-                    current = [
-                        line
-                        for line in self._outbox.read_text(
-                            encoding="utf-8"
-                        ).splitlines()
-                        if line.strip()
-                    ]
-                    rest = current[len(batch_lines) :]
-                    if rest:
-                        tmp = self._outbox.with_name(self._outbox.name + ".tmp")
-                        tmp.write_text(
-                            "".join(line + "\n" for line in rest), encoding="utf-8"
-                        )
-                        os.replace(tmp, self._outbox)
-                    else:
-                        self._outbox.unlink(missing_ok=True)
-                except OSError:
-                    pass
-        if success:
-            self._retry_at = 0.0
-            if self._outbox_warned:
-                self._outbox_warned = False
-                self._log(t("gsheet.outbox_sent"))
-        else:
+            try:
+                current = [
+                    line
+                    for line in self._outbox.read_text(
+                        encoding="utf-8"
+                    ).splitlines()
+                    if line.strip()
+                ]
+                tail = current[len(batch_lines) :]
+                kept: list[str] = []
+                for index, raw in enumerate(batch_lines):
+                    if index in succeeded:
+                        continue
+                    kept.append(replacements.get(index, raw))
+                kept.extend(tail)
+                if kept:
+                    tmp = self._outbox.with_name(self._outbox.name + ".tmp")
+                    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                        for line in kept:
+                            fh.write(line + "\n")
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                    os.replace(tmp, self._outbox)
+                else:
+                    self._outbox.unlink(missing_ok=True)
+                remaining = kept
+            except OSError:
+                remaining = []
+            finally:
+                self._flushing = False
+        if failed:
             self._retry_at = time.monotonic() + _OUTBOX_RETRY_S
+            return
+        self._retry_at = 0.0
+        if not remaining and self._outbox_warned:
+            self._outbox_warned = False
+            self._log(t("gsheet.outbox_sent"))

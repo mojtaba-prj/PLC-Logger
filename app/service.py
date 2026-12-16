@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .engine_lock import EngineLease, describe_owner
 from .i18n import set_language, t
 from .lifecycle import (
     HEARTBEAT_INTERVAL_S,
@@ -33,25 +34,40 @@ SERVICE_DISPLAY = "PLC Logger"
 SERVICE_DESCRIPTION = "Scheduled PLC data collection into Excel (OPC UA / S7 / Modbus)."
 
 _ENGINE_LOCK = threading.Lock()
+_LOG_LOCK = threading.Lock()
+_LOG_HANDLE = None
 
 
 def _append_log(line: str) -> None:
+    global _LOG_HANDLE
     from .store import APP_DIR
 
-    try:
-        APP_DIR.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        with (APP_DIR / "service.log").open("a", encoding="utf-8") as handle:
-            handle.write(f"[{stamp}] {line}\n")
-    except OSError:
-        pass
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    text = f"[{stamp}] {line}\n"
+    with _LOG_LOCK:
+        for _attempt in range(2):
+            try:
+                APP_DIR.mkdir(parents=True, exist_ok=True)
+                if _LOG_HANDLE is None or _LOG_HANDLE.closed:
+                    _LOG_HANDLE = (APP_DIR / "service.log").open(
+                        "a", encoding="utf-8", buffering=1
+                    )
+                _LOG_HANDLE.write(text)
+                _LOG_HANDLE.flush()
+                return
+            except (OSError, ValueError):
+                try:
+                    if _LOG_HANDLE is not None:
+                        _LOG_HANDLE.close()
+                except (OSError, ValueError):
+                    pass
+                _LOG_HANDLE = None
 
 
 def run_engine(stop_event: threading.Event, get_reason=None) -> None:
     from PySide6.QtCore import QCoreApplication
 
-    from .history_db import HistoryDB
-    from .store import DB_PATH, Store
+    from .store import Store
     from .worker import PlcWorker
 
     app = QCoreApplication.instance() or QCoreApplication([])
@@ -59,14 +75,53 @@ def run_engine(stop_event: threading.Event, get_reason=None) -> None:
     set_language(store.settings.language)
     if store.settings.prevent_sleep:
         prevent_sleep(True)
+    lease = EngineLease("service")
+    if not lease.acquire():
+        busy_msg = t(
+            "engine.busy", owner=describe_owner(EngineLease.current_owner())
+        )
+        _append_log(busy_msg)
+        while not stop_event.wait(2.0):
+            if lease.acquire():
+                break
+        if not lease.held:
+            prevent_sleep(False)
+            _append_log(t("service.stopped_db"))
+            return
+    try:
+        _run_engine_body(store, stop_event, get_reason)
+    finally:
+        lease.release()
+
+
+def _run_engine_body(store, stop_event: threading.Event, get_reason=None) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    from .history_db import HistoryDB
+    from .store import DB_PATH
+    from .worker import PlcWorker
+
+    app = QCoreApplication.instance() or QCoreApplication([])
     db = HistoryDB(DB_PATH)
     started_at, previous = begin_session("service")
     if previous is not None:
         message = outage_text(previous, service=True)
         level = reason_level(previous.reason)
-        db.add("", "PLC Logger", level, "service", message)
+        try:
+            db.add("", "PLC Logger", level, "service", message)
+        except Exception:  # noqa: BLE001
+            pass
         _append_log(message)
-    db.add("", "PLC Logger", "info", "app", t("service.started_db"))
+    if store.load_error:
+        try:
+            db.add("", "PLC Logger", "error", "app", store.load_error)
+        except Exception:  # noqa: BLE001
+            pass
+        _append_log(store.load_error)
+    try:
+        db.add("", "PLC Logger", "info", "app", t("service.started_db"))
+    except Exception:  # noqa: BLE001
+        pass
     _append_log(t("service.started_db"))
 
     data_root = store.settings.data_root
@@ -77,7 +132,10 @@ def run_engine(stop_event: threading.Event, get_reason=None) -> None:
 
     def make_events(name: str):
         def on_event(_pid: str, level: str, category: str, message: str) -> None:
-            db.add(_pid, name, level, category, message)
+            try:
+                db.add(_pid, name, level, category, message)
+            except Exception:  # noqa: BLE001
+                pass
             _append_log(f"[{level}] [{category}] {name}: {message}")
 
         return on_event
@@ -104,7 +162,10 @@ def run_engine(stop_event: threading.Event, get_reason=None) -> None:
         _append_log(t("service.running", n=len(workers)))
         while not stop_event.wait(1.0):
             if app is not None:
-                app.processEvents()
+                try:
+                    app.processEvents()
+                except Exception:  # noqa: BLE001
+                    pass
             now_mono = time.monotonic()
             if now_mono - last_beat >= HEARTBEAT_INTERVAL_S:
                 touch_session("service", started_at)
@@ -119,7 +180,24 @@ def run_engine(stop_event: threading.Event, get_reason=None) -> None:
     except KeyboardInterrupt:
         reason_code = "service_stop"
     finally:
-        end_session("service", reason_code, started_at)
+        for worker in workers.values():
+            worker.stop()
+        stuck: list[str] = []
+        for pid, worker in workers.items():
+            if not worker.wait(10000) or worker.isRunning():
+                plc = store.plc_by_id(pid)
+                stuck.append(plc.name if plc is not None else pid)
+        if stuck:
+            stuck_msg = t("log.workers_stuck", names=", ".join(stuck))
+            _append_log(stuck_msg)
+            try:
+                db.add("", "PLC Logger", "error", "service", stuck_msg)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            end_session("service", reason_code, started_at)
+        except Exception:  # noqa: BLE001
+            pass
         message = closure_text("service", reason_code)
         level = reason_level(reason_code)
         try:
@@ -127,13 +205,15 @@ def run_engine(stop_event: threading.Event, get_reason=None) -> None:
         except Exception:  # noqa: BLE001
             pass
         _append_log(message)
-        for worker in workers.values():
-            worker.stop()
-        for worker in workers.values():
-            worker.wait(10000)
-        db.add("", "PLC Logger", "info", "app", t("service.stopped_db"))
+        try:
+            db.add("", "PLC Logger", "info", "app", t("service.stopped_db"))
+        except Exception:  # noqa: BLE001
+            pass
         _append_log(t("service.stopped_db"))
-        db.close()
+        try:
+            db.close()
+        except Exception:  # noqa: BLE001
+            pass
         prevent_sleep(False)
 
 
