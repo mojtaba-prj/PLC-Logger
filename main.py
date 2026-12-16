@@ -47,7 +47,7 @@ def main() -> int:
     if args.smoke:
         window._smoke = True
         window.show()
-        QTimer.singleShot(2500, window._quit_app)
+        QTimer.singleShot(2500, lambda: window._quit_app("app_user_exit"))
     elif args.minimized and QSystemTrayIcon.isSystemTrayAvailable():
         window.hide()
     else:

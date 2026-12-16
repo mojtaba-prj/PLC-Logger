@@ -199,4 +199,7 @@ class AboutDialog(QDialog):
             return
         window = self.parent()
         quit_app = getattr(window, "_quit_app", None)
-        QTimer.singleShot(800, quit_app or QApplication.quit)
+        if callable(quit_app):
+            QTimer.singleShot(800, lambda: quit_app("app_external_exit"))
+        else:
+            QTimer.singleShot(800, QApplication.quit)

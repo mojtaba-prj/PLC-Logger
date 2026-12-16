@@ -6,6 +6,16 @@ from datetime import datetime
 from pathlib import Path
 
 from .i18n import set_language, t
+from .lifecycle import (
+    HEARTBEAT_INTERVAL_S,
+    begin_session,
+    closure_text,
+    end_session,
+    normalize_reason,
+    outage_text,
+    reason_level,
+    touch_session,
+)
 from .power import prevent_sleep
 
 try:  # pywin32 is optional at runtime (not needed for the GUI)
@@ -37,7 +47,7 @@ def _append_log(line: str) -> None:
         pass
 
 
-def run_engine(stop_event: threading.Event) -> None:
+def run_engine(stop_event: threading.Event, get_reason=None) -> None:
     from PySide6.QtCore import QCoreApplication
 
     from .history_db import HistoryDB
@@ -50,12 +60,20 @@ def run_engine(stop_event: threading.Event) -> None:
     if store.settings.prevent_sleep:
         prevent_sleep(True)
     db = HistoryDB(DB_PATH)
+    started_at, previous = begin_session("service")
+    if previous is not None:
+        message = outage_text(previous, service=True)
+        level = reason_level(previous.reason)
+        db.add("", "PLC Logger", level, "service", message)
+        _append_log(message)
     db.add("", "PLC Logger", "info", "app", t("service.started_db"))
     _append_log(t("service.started_db"))
 
     data_root = store.settings.data_root
     flush = float(store.settings.flush_interval_s)
     workers: dict[str, PlcWorker] = {}
+    reason_code = "unexpected_stop"
+    last_beat = time.monotonic()
 
     def make_events(name: str):
         def on_event(_pid: str, level: str, category: str, message: str) -> None:
@@ -64,30 +82,51 @@ def run_engine(stop_event: threading.Event) -> None:
 
         return on_event
 
-    for plc in store.plcs:
-        if not plc.enabled:
-            continue
-        worker = PlcWorker(
-            plc, data_root, flush, calendar=store.settings.calendar
-        )
-        worker.eventLogged.connect(make_events(plc.name))
-        worker.statusChanged.connect(
-            lambda _pid, state, detail, name=plc.name: _append_log(
-                f"[{state}] {name} {detail}".strip()
-            )
-        )
-        worker.finished.connect(
-            lambda name=plc.name: _append_log(f"[stopped] {name}")
-        )
-        workers[plc.id] = worker
-        worker.start()
-
-    _append_log(t("service.running", n=len(workers)))
     try:
+        for plc in store.plcs:
+            if not plc.enabled:
+                continue
+            worker = PlcWorker(
+                plc, data_root, flush, calendar=store.settings.calendar
+            )
+            worker.eventLogged.connect(make_events(plc.name))
+            worker.statusChanged.connect(
+                lambda _pid, state, detail, name=plc.name: _append_log(
+                    f"[{state}] {name} {detail}".strip()
+                )
+            )
+            worker.finished.connect(
+                lambda name=plc.name: _append_log(f"[stopped] {name}")
+            )
+            workers[plc.id] = worker
+            worker.start()
+
+        _append_log(t("service.running", n=len(workers)))
         while not stop_event.wait(1.0):
             if app is not None:
                 app.processEvents()
+            now_mono = time.monotonic()
+            if now_mono - last_beat >= HEARTBEAT_INTERVAL_S:
+                touch_session("service", started_at)
+                last_beat = now_mono
+        requested = None
+        if get_reason is not None:
+            try:
+                requested = get_reason()
+            except Exception:  # noqa: BLE001
+                requested = None
+        reason_code = normalize_reason(requested, "service_stop")
+    except KeyboardInterrupt:
+        reason_code = "service_stop"
     finally:
+        end_session("service", reason_code, started_at)
+        message = closure_text("service", reason_code)
+        level = reason_level(reason_code)
+        try:
+            db.add("", "PLC Logger", level, "service", message)
+        except Exception:  # noqa: BLE001
+            pass
+        _append_log(message)
         for worker in workers.values():
             worker.stop()
         for worker in workers.values():
@@ -108,12 +147,22 @@ if SERVICE_AVAILABLE:
         def __init__(self, args):
             super().__init__(args)
             self._stop_event = threading.Event()
+            self._stop_reason = ""
             self._h_wait = win32event.CreateEvent(None, 0, 0, None)
+
+        def _request_stop(self, reason: str) -> None:
+            if self._stop_reason != "system_shutdown":
+                self._stop_reason = reason
+            self._stop_event.set()
+            win32event.SetEvent(self._h_wait)
 
         def SvcStop(self):
             self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
-            self._stop_event.set()
-            win32event.SetEvent(self._h_wait)
+            self._request_stop("service_stop")
+
+        def SvcShutdown(self):
+            self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+            self._request_stop("system_shutdown")
 
         def SvcDoRun(self):
             servicemanager.LogInfoMsg("PLC Logger service starting")
@@ -121,7 +170,10 @@ if SERVICE_AVAILABLE:
             try:
                 if _ENGINE_LOCK.acquire(blocking=False):
                     try:
-                        run_engine(self._stop_event)
+                        run_engine(
+                            self._stop_event,
+                            get_reason=lambda: self._stop_reason,
+                        )
                     finally:
                         _ENGINE_LOCK.release()
                 else:

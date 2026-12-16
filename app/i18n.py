@@ -44,6 +44,7 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "btn.delete": ("Delete", "حذف"),
     "btn.read_now": ("Read now", "خواندن فوری"),
     "btn.open_folder": ("Open folder", "باز کردن پوشه"),
+    "btn.clear_errors": ("Clear errors", "پاک کردن خطاها"),
     "btn.ok": ("OK", "تأیید"),
     "btn.save": ("Save", "ذخیره"),
     "btn.cancel": ("Cancel", "انصراف"),
@@ -138,15 +139,27 @@ _STRINGS: dict[str, tuple[str, str]] = {
     "log.new_plc": ("PLC created", "PLC جدید تعریف شد"),
     "log.edit_plc": ("PLC settings updated", "تنظیمات PLC ویرایش شد"),
     "log.del_plc": ("PLC deleted", "PLC حذف شد"),
+    "log.clear_errors": (
+        "PLC error count cleared (was {count})",
+        "شمارنده خطای PLC پاک شد (قبلاً {count})",
+    ),
     "log.settings_saved": ("App settings updated", "تنظیمات برنامه به‌روزرسانی شد"),
     "log.app_started": ("Application started", "برنامه اجرا شد"),
     "log.app_closed": ("Application closed", "برنامه بسته شد"),
+    "log.app_closed_reason": (
+        "Application closed — reason: {reason}",
+        "برنامه بسته شد — علت: {reason}",
+    ),
     "log.manual_requested": ("Manual sample requested", "درخواست نمونه‌برداری فوری"),
     "log.stopping": ("Stopping…", "در حال توقف…"),
     # --------------------------------------------------------------- status bar
     "status.plc_added": ("PLC “{name}” added.", "PLC «{name}» اضافه شد."),
     "status.plc_updated": ("PLC “{name}” updated.", "PLC «{name}» به‌روزرسانی شد."),
     "status.plc_deleted": ("PLC “{name}” deleted.", "PLC «{name}» حذف شد."),
+    "status.errors_cleared": (
+        "Error count for “{name}” cleared.",
+        "شمارنده خطای «{name}» پاک شد.",
+    ),
     "status.settings_saved": ("Settings saved.", "تنظیمات ذخیره شد."),
     "status.language_reloaded": (
         "Language changed; window reloaded.",
@@ -683,6 +696,10 @@ _STRINGS: dict[str, tuple[str, str]] = {
     ),
     "service.started_db": ("Service started", "سرویس شروع شد"),
     "service.stopped_db": ("Service stopped", "سرویس متوقف شد"),
+    "service.stopped_reason": (
+        "Service stopped — reason: {reason}",
+        "سرویس متوقف شد — علت: {reason}",
+    ),
     "service.engine_running": (
         "Service engine started for {n} PLC(s)",
         "موتور سرویس برای {n} PLC شروع شد",
@@ -831,6 +848,14 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "Delete PLC “{name}”?\nSaved Excel files are kept.",
         "PLC «{name}» حذف شود؟\nفایل‌های اکسل ذخیره‌شده حذف نمی‌شوند.",
     ),
+    # ------------------------------------------------------------ clear errors
+    "clear_errors.title": ("Clear error count", "پاک کردن شمارنده خطا"),
+    "clear_errors.body": (
+        "Clear the error count for PLC “{name}” (currently {count})?\n"
+        "This cannot be undone.",
+        "شمارنده خطای PLC «{name}» (اکنون {count}) پاک شود؟\n"
+        "این عمل برگشت‌پذیر نیست.",
+    ),
     # -------------------------------------------------------------------- tray
     "notify.disconnect_title": ("PLC disconnected", "قطع ارتباط PLC"),
     "notify.disconnect_body": ("{name}\n{message}", "{name}\n{message}"),
@@ -842,6 +867,44 @@ _STRINGS: dict[str, tuple[str, str]] = {
     ),
     # ------------------------------------------------------------------- guide
     "guide.title": ("User guide", "راهنمای استفاده"),
+    # ---------------------------------------------------------- lifecycle / outage
+    "lifecycle.app_report": (
+        "Previous outage: {reason}; duration: {duration}",
+        "وقفه قبلی برنامه: {reason}؛ مدت: {duration}",
+    ),
+    "lifecycle.service_report": (
+        "Previous service outage: {reason}; duration: {duration}",
+        "وقفه قبلی سرویس: {reason}؛ مدت: {duration}",
+    ),
+    "lifecycle.reason.app_user_exit": (
+        "application closed by user",
+        "برنامه توسط کاربر بسته شد",
+    ),
+    "lifecycle.reason.app_external_exit": (
+        "application closed externally (installer, update or command)",
+        "برنامه به‌صورت بیرونی بسته شد (نصب‌کننده، به‌روزرسانی یا فرمان)",
+    ),
+    "lifecycle.reason.service_stop": (
+        "service stopped by user or system",
+        "سرویس توسط کاربر یا سیستم متوقف شد",
+    ),
+    "lifecycle.reason.system_shutdown": (
+        "Windows shutdown or restart",
+        "خاموش شدن یا راه‌اندازی مجدد ویندوز",
+    ),
+    "lifecycle.reason.power_loss": (
+        "power outage or unexpected system shutdown",
+        "قطع برق یا خاموشی غیرمنتظره سیستم",
+    ),
+    "lifecycle.reason.unexpected_stop": (
+        "unexpected termination (crash or forced close)",
+        "بسته شدن غیرمنتظره (کرش یا بستن اجباری)",
+    ),
+    "lifecycle.dur_day": ("{n} d", "{n} روز"),
+    "lifecycle.dur_hour": ("{n} h", "{n} ساعت"),
+    "lifecycle.dur_minute": ("{n} min", "{n} دقیقه"),
+    "lifecycle.dur_second": ("{n} s", "{n} ثانیه"),
+    "lifecycle.dur_sep": (", ", " و "),
     # ------------------------------------------------------------- sample data
     "sample.name": ("Sample PLC (Simulator)", "PLC نمونه (شبیه‌ساز)"),
     "sample.temp": ("Temperature", "دما"),

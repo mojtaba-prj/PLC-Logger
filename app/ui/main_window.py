@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes
+import sys
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, QUrl, Qt
+from PySide6.QtCore import QAbstractNativeEventFilter, QTimer, QUrl, Qt
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtGui import (
     QBrush,
@@ -37,6 +40,16 @@ from ..calendars import format_date
 from ..excel_writer import safe_filename
 from ..history_db import HistoryDB
 from ..i18n import is_rtl, set_language, t
+from ..lifecycle import (
+    HEARTBEAT_INTERVAL_S,
+    begin_session,
+    closure_text,
+    end_session,
+    normalize_reason,
+    outage_text,
+    reason_level,
+    touch_session,
+)
 from ..models import CONN_SIM, PlcConfig, conn_label, describe_schedule, now_tehran
 from ..power import prevent_sleep
 from ..store import DB_PATH, default_data_root
@@ -49,6 +62,41 @@ from .theme import accent_color, apply_theme, set_theme, status_colors
 
 _DEFAULT_PLC_WIDTHS = (230, 120, 200, 180, 140, 180, 70, 70)
 _QUIT_PIPE = "PLCLoggerQuit"
+_WM_QUERYENDSESSION = 0x0011
+_WM_ENDSESSION = 0x0016
+
+
+class _SessionEndFilter(QAbstractNativeEventFilter):
+    def __init__(self, callback) -> None:
+        super().__init__()
+        self._callback = callback
+        self._triggered = False
+
+    def nativeEventFilter(self, event_type, message):  # noqa: N802
+        try:
+            raw_type = event_type
+            if not isinstance(raw_type, (bytes, bytearray)):
+                raw_type = bytes(raw_type)
+            if raw_type not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+                return False, 0
+            try:
+                address = int(message)
+            except (TypeError, ValueError):
+                address = message.__int__()
+            msg = ctypes.wintypes.MSG.from_address(address)
+            if msg.message == _WM_QUERYENDSESSION:
+                if not self._triggered:
+                    self._triggered = True
+                    self._callback()
+                return True, 1
+            if msg.message == _WM_ENDSESSION and msg.wParam:
+                if not self._triggered:
+                    self._triggered = True
+                    self._callback()
+                return True, 0
+        except Exception:  # noqa: BLE001
+            return False, 0
+        return False, 0
 
 
 def make_icon() -> QIcon:
@@ -67,10 +115,12 @@ def make_icon() -> QIcon:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, store) -> None:
+    def __init__(self, store, resume: bool = False) -> None:
         super().__init__()
         self.store = store
         self.db = HistoryDB(DB_PATH)
+        self._session_started_at, previous_session = begin_session("app", resume=resume)
+        self._session_filter: _SessionEndFilter | None = None
         self.workers: dict[str, PlcWorker] = {}
         self.states: dict[str, str] = {}
         self.details: dict[str, str] = {}
@@ -109,6 +159,15 @@ class MainWindow(QMainWindow):
         self._day_timer.setInterval(30000)
         self._day_timer.timeout.connect(self._check_day_rollover)
         self._day_timer.start()
+        self._heartbeat_timer = QTimer(self)
+        self._heartbeat_timer.setInterval(int(HEARTBEAT_INTERVAL_S * 1000))
+        self._heartbeat_timer.timeout.connect(self._heartbeat)
+        self._heartbeat_timer.start()
+        if sys.platform.startswith("win"):
+            app = QApplication.instance()
+            if app is not None:
+                self._session_filter = _SessionEndFilter(self._on_session_end)
+                app.installNativeEventFilter(self._session_filter)
         self._quit_server = QLocalServer(self)
         self._quit_server.newConnection.connect(self._on_quit_request)
         self._quit_server.listen(_QUIT_PIPE)
@@ -125,6 +184,11 @@ class MainWindow(QMainWindow):
             prevent_sleep(True)
         self.db.add("", "PLC Logger", "info", "app", t("log.app_started"))
         self._log_line("SYS", t("log.app_started"), "info")
+        if previous_session is not None:
+            message = outage_text(previous_session)
+            level = reason_level(previous_session.reason)
+            self.db.add("", "PLC Logger", level, "app", message)
+            self._log_line("SYS", message, level)
         QTimer.singleShot(400, self._autostart_workers)
         if store.settings.check_updates:
             QTimer.singleShot(3500, self._check_updates)
@@ -187,6 +251,7 @@ class MainWindow(QMainWindow):
         self.btn_stop_all = QPushButton(t("app.stop_all"))
         self.btn_edit = QPushButton(t("btn.edit"))
         self.btn_tags = QPushButton(t("btn.tags"))
+        self.btn_clear_errors = QPushButton(t("btn.clear_errors"))
         self.btn_start = QPushButton(t("btn.start"))
         self.btn_stop = QPushButton(t("btn.stop"))
         self.btn_read_now = QPushButton(t("btn.read_now"))
@@ -197,6 +262,7 @@ class MainWindow(QMainWindow):
         self.btn_stop_all.clicked.connect(self._stop_all)
         self.btn_edit.clicked.connect(self._edit_selected)
         self.btn_tags.clicked.connect(self._tags_selected)
+        self.btn_clear_errors.clicked.connect(self._clear_errors_selected)
         self.btn_start.clicked.connect(self._start_selected)
         self.btn_stop.clicked.connect(self._stop_selected)
         self.btn_read_now.clicked.connect(self._read_now_selected)
@@ -207,6 +273,7 @@ class MainWindow(QMainWindow):
         actions.addSpacing(10)
         actions.addWidget(self.btn_edit)
         actions.addWidget(self.btn_tags)
+        actions.addWidget(self.btn_clear_errors)
         actions.addWidget(self.btn_start)
         actions.addWidget(self.btn_stop)
         actions.addWidget(self.btn_read_now)
@@ -306,7 +373,7 @@ class MainWindow(QMainWindow):
         stop_action.triggered.connect(self._stop_all)
         menu.addSeparator()
         quit_action = menu.addAction(t("app.quit"))
-        quit_action.triggered.connect(self._quit_app)
+        quit_action.triggered.connect(lambda: self._quit_app("app_user_exit"))
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
@@ -388,6 +455,9 @@ class MainWindow(QMainWindow):
         for button in (self.btn_edit, self.btn_tags, self.btn_delete, self.btn_open_folder):
             button.setEnabled(has)
         running = bool(plc and plc.id in self.workers)
+        self.btn_clear_errors.setEnabled(
+            has and self.error_counts.get(plc.id, 0) > 0
+        )
         self.btn_start.setEnabled(has and not running)
         self.btn_stop.setEnabled(has and running)
         self.btn_read_now.setEnabled(has and running)
@@ -550,6 +620,7 @@ class MainWindow(QMainWindow):
         if level == "error" and plc is not None:
             self.error_counts[plc_id] += 1
             self._update_row(plc_id)
+            self._update_buttons()
             self._schedule_stats_save()
         if level == "warning" and category == "connection":
             if self.store.settings.notifications and (
@@ -597,6 +668,10 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(t("btn.edit"), self._edit_selected)
         menu.addAction(t("btn.tags"), self._tags_selected)
+        clear_action = menu.addAction(
+            t("btn.clear_errors"), self._clear_errors_selected
+        )
+        clear_action.setEnabled(self.error_counts.get(plc.id, 0) > 0)
         menu.addAction(t("btn.open_folder"), self._open_folder_selected)
         menu.addSeparator()
         menu.addAction(t("btn.delete"), self._delete_selected)
@@ -626,6 +701,31 @@ class MainWindow(QMainWindow):
 
     def _tags_selected(self, *_args) -> None:
         self._open_edit_dialog(1)
+
+    def _clear_errors_selected(self, *_args) -> None:
+        plc = self._selected_plc()
+        if plc is None:
+            return
+        count = self.error_counts.get(plc.id, 0)
+        if count <= 0:
+            return
+        answer = QMessageBox.question(
+            self,
+            t("clear_errors.title"),
+            t("clear_errors.body", name=plc.name, count=count),
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.error_counts[plc.id] = 0
+        self._update_row(plc.id)
+        self._save_stats()
+        message = t("log.clear_errors", count=count)
+        self.db.add(plc.id, plc.name, "info", "config", message)
+        self._log_line(plc.name, message, "info")
+        self._update_buttons()
+        self.statusBar().showMessage(
+            t("status.errors_cleared", name=plc.name), 5000
+        )
 
     def _open_edit_dialog(self, initial_tab: int) -> None:
         plc = self._selected_plc()
@@ -806,6 +906,8 @@ class MainWindow(QMainWindow):
 
     def _relaunch_window(self) -> None:
         app = QApplication.instance()
+        self._heartbeat_timer.stop()
+        self._remove_session_filter()
         for worker in list(self.workers.values()):
             worker.stop()
         for worker in list(self.workers.values()):
@@ -828,7 +930,7 @@ class MainWindow(QMainWindow):
         set_theme(self.store.settings.theme == "dark")
         apply_theme(app)
         self._quit_server.close()
-        new_window = MainWindow(self.store)
+        new_window = MainWindow(self.store, resume=True)
         app._main_window = new_window
         new_window.show()
         new_window.statusBar().showMessage(t("status.language_reloaded"), 6000)
@@ -857,7 +959,28 @@ class MainWindow(QMainWindow):
             data = bytes(conn.readAll()).lower()
             conn.disconnectFromServer()
             if b"quit" in data:
-                self._quit_app()
+                self._quit_app("app_external_exit")
+
+    def _heartbeat(self) -> None:
+        if not self._really_quit:
+            touch_session("app", self._session_started_at)
+
+    def _remove_session_filter(self) -> None:
+        if self._session_filter is None:
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app.removeNativeEventFilter(self._session_filter)
+        self._session_filter = None
+
+    def _on_session_end(self) -> None:
+        if self._really_quit:
+            return
+        try:
+            end_session("app", "system_shutdown", self._session_started_at)
+        except Exception:  # noqa: BLE001
+            pass
+        QTimer.singleShot(0, lambda: self._quit_app("system_shutdown"))
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._really_quit:
@@ -872,10 +995,27 @@ class MainWindow(QMainWindow):
         else:
             self._quit_app()
 
-    def _quit_app(self) -> None:
+    def _quit_app(self, reason: str = "app_user_exit") -> None:
         if self._really_quit:
             return
         self._really_quit = True
+        reason_code = normalize_reason(reason, "app_user_exit")
+        self._heartbeat_timer.stop()
+        self._remove_session_filter()
+        try:
+            end_session("app", reason_code, self._session_started_at)
+        except Exception:  # noqa: BLE001
+            pass
+        message = closure_text("app", reason_code)
+        level = reason_level(reason_code)
+        try:
+            self.db.add("", "PLC Logger", level, "app", message)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self._log_line("SYS", message, level)
+        except Exception:  # noqa: BLE001
+            pass
         self._quit_server.close()
         if self._update_thread is not None and self._update_thread.isRunning():
             self._update_thread.terminate()
@@ -891,7 +1031,6 @@ class MainWindow(QMainWindow):
         self._config_timer.stop()
         prevent_sleep(False)
         try:
-            self.db.add("", "PLC Logger", "info", "app", t("log.app_closed"))
             self.db.close()
         except Exception:  # noqa: BLE001
             pass

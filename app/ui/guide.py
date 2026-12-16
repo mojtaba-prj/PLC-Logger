@@ -651,7 +651,9 @@ messages from yesterday or after a restart are easy to tell apart.</p>
 <p>The <b>Samples today</b> and per-PLC <b>Errors</b> counters are saved when the app quits
 (and every few seconds while running), so they survive a restart. Only the samples
 counter resets at the start of each new day in the selected calendar; error counters
-keep accumulating.</p>
+keep accumulating. Use <b>Clear errors</b> (or right-click a PLC row → Clear errors) to
+reset the selected PLC's counter to zero after a confirmation; the reset is saved
+immediately and recorded in the history.</p>
 
 <h2>9. History and reports</h2>
 <p>The second tab keeps a permanent log of connections, disconnections, tag errors,
@@ -1319,6 +1321,9 @@ function reply(ok, message, extra) {
 <p>شمارنده <b>نمونه‌های امروز</b> و ستون <b>خطاها</b> هنگام خروج از برنامه (و هر چند
 ثانیه حین اجرا) ذخیره می‌شوند و پس از اجرای مجدد باقی می‌مانند. فقط شمارنده نمونه‌ها
 در شروع هر روز جدید در تقویم انتخابی صفر می‌شود؛ شمارنده خطاها تجمعی می‌ماند.</p>
+<p>برای صفر کردن شمارنده خطای PLC انتخاب‌شده، از دکمه <b>پاک کردن خطاها</b> (یا راست‌کلیک
+روی سطر PLC ← پاک کردن خطاها) استفاده کنید؛ پس از تأیید، صفر شدن فوراً ذخیره و در
+تاریخچه ثبت می‌شود.</p>
 
 <h2>۹. تاریخچه و گزارش</h2>
 <p>تب دوم، سابقه دائمی اتصال/قطع، خطای تگ‌ها، تغییر تنظیمات و خطاهای ذخیره‌سازی را در یک

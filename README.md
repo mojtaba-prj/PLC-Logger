@@ -56,7 +56,7 @@ A Windows desktop data logger for industrial PLCs. It samples data from Siemens 
 - **Excel storage** — monthly / daily / single-file modes, sheet rotation by row count, file rotation by size, custom file-name patterns, atomic saves, safe handling of files opened in Excel.
 - **Google Sheets live mirroring** — the Apps Script receiver auto-creates a Google Sheet named after each local Excel file and appends rows to it, rotating to a new part file (`_p2`, `_p3`, …) when an optional max-rows limit is reached; a persistent JSONL outbox (50 MB cap) queues everything while offline and flushes automatically on reconnect or next startup, followed by a full Excel-to-sheet reconciliation.
 - **Communication history** — SQLite event log (info / warning / error) with filtering, per-PLC filters, and Excel report export.
-- **Persistent counters** — "samples today" (resets at midnight) and per-PLC error counts survive restarts.
+- **Persistent counters** — "samples today" (resets at midnight) and per-PLC error counts survive restarts; each PLC's error count can be cleared individually (toolbar or right-click) after a confirmation, saved immediately and recorded in the history.
 - **Bilingual Fluent-style UI** — English and Persian (RTL), light and dark themes, system tray, disconnect notifications. The live log shows the full date and time of each line, and the history date range advances automatically at midnight until you edit it.
 - **About & updates** — an About window with version, developer email and GitHub link; it can check GitHub for a newer release, download the installer and start it. Startup checks are optional in Settings.
 - **Operations** — optional Windows service mode, autostart with Windows, prevent-sleep option, and full configuration backup/restore as a `.zip`. The installer closes a running copy first (gracefully via `--quit`), replaces only the program files, then offers to start the app again; settings and logged data stay in `%APPDATA%\PLCLogger`.
@@ -177,6 +177,7 @@ Reliability:
 ## Reports & history
 
 - Every connection event, tag error, gap, export, service action and Google Sheets state change is stored in a local SQLite database (`history.db`).
+- **Close & outage log** — when the application closes, the service stops, or Windows shuts down (or loses power), the log records the cause (`application closed by user`, `application closed externally`, `service stopped`, `Windows shutdown or restart`, `power outage or unexpected system shutdown`, or `unexpected termination`). On the next start the previous outage is reported with its duration, detected from the saved session state and, for unclean stops, the Windows System event log.
 - The *Reports & communication history* tab filters by PLC, level and date range, shows per-PLC summaries (errors, warnings, totals, last event) and exports everything to a styled Excel report with dates in the selected calendar.
 - The history can be cleared from the UI; counters (samples today, error counts) are persisted separately in `stats.json`.
 
@@ -319,7 +320,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 - **ذخیره در اکسل:** حالت ماهانه/روزانه/تک‌فایل، چرخش شیت بر اساس تعداد ردیف، چرخش فایل بر اساس حجم، الگوی نام دلخواه، ذخیرهٔ اتمیک و رفتار امن وقتی فایل در Excel باز است.
 - **آینهٔ Google Sheets:** گیرندهٔ Apps Script برای هر فایل اکسل محلی یک Google Sheet هم‌نام می‌سازد و ردیف‌ها را به آن اضافه می‌کند؛ با رسیدن به سقف سطر اختیاری، فایل بعدی (`_p2`، `_p3`، …) ساخته می‌شود. صف پایدار JSONL (سقف ۵۰ مگابایت) هنگام قطعی اینترنت و تخلیهٔ خودکار پس از اتصال یا در شروع بعدی، به‌همراه سینک کامل فایل اکسل با شیت.
 - **تاریخچهٔ ارتباطات:** پایگاه SQLite با فیلتر PLC/سطح/بازهٔ زمانی و خروجی گزارش اکسل.
-- **شمارنده‌های ماندگار:** «نمونه‌های امروز» (ریست روزانه) و تعداد خطای هر PLC پس از بستن برنامه حفظ می‌شوند.
+- **شمارنده‌های ماندگار:** «نمونه‌های امروز» (ریست روزانه) و تعداد خطای هر PLC پس از بستن برنامه حفظ می‌شوند؛ شمارنده خطای هر PLC را می‌توان جداگانه (از نوار ابزار یا راست‌کلیک) پس از تأیید پاک کرد؛ صفر شدن فوراً ذخیره و در تاریخچه ثبت می‌شود.
 - **رابط دوزبانه:** انگلیسی/فارسی راست‌به‌چپ، تم روشن و تاریک، سینی سیستم و اعلان قطعی. لاگ زنده تاریخ کامل و ساعت هر سطر را نشان می‌دهد و بازهٔ تاریخ در تاریخچه تا زمانی که تغییر نکرده باشد، نیمه‌شب خودکار به روز جدید می‌رود.
 - **درباره و به‌روزرسانی:** پنجرهٔ «درباره» با نسخه، ایمیل توسعه‌دهنده و لینک گیت‌هاب؛ بررسی نسخه جدید در گیت‌هاب، دانلود فایل نصب و اجرای آن. بررسی خودکار در شروع اجرا از تنظیمات قابل خاموش‌کردن است.
 - **قابلیت‌های عملیاتی:** اجرا به‌صورت سرویس ویندوز، اجرا هنگام بالا آمدن ویندوز، جلوگیری از خواب سیستم و پشتیبان‌گیری/بازیابی کامل تنظیمات. نصب‌کننده ابتدا نمونهٔ باز را می‌بندد (به‌صورت امن با `--quit`)، فقط فایل‌های برنامه را جای‌گزین می‌کند و در پایان امکان اجرای دوباره را می‌دهد؛ تنظیمات و داده‌ها در `%APPDATA%\PLCLogger` دست‌نخورده می‌مانند.
@@ -426,6 +427,7 @@ MIT © 2026 Mojtaba Hosseini — see [LICENSE](LICENSE).
 ## گزارش و تاریخچه
 
 - هر رویداد اتصال، خطای تگ، Gap، خروجی گرفتن، عملیات سرویس و وضعیت Google Sheets در پایگاه SQLite محلی (`history.db`) ثبت می‌شود.
+- **ثبت علت بسته شدن و وقفه:** هنگام بسته شدن برنامه، توقف سرویس یا خاموش شدن ویندوز (یا قطع برق)، علت در لاگ نوشته می‌شود (بسته شدن توسط کاربر، بسته شدن بیرونی، توقف سرویس، خاموش شدن یا راه‌اندازی مجدد ویندوز، قطع برق یا خاموشی غیرمنتظره، یا بسته شدن غیرمنتظره). در شروع بعدی، وقفهٔ قبلی همراه با مدت آن گزارش می‌شود؛ تشخیص از وضعیت ذخیره‌شدهٔ نشست و برای توقف‌های غیرعادی از رویدادنگار System ویندوز انجام می‌گیرد.
 - تب «گزارش و تاریخچه ارتباطات» فیلتر بر اساس PLC، سطح و بازهٔ زمانی، خلاصهٔ هر PLC (خطا، هشدار، تعداد، آخرین رویداد) و خروجی اکسل با تاریخ در تقویم انتخابی دارد.
 - تاریخچه از رابط کاربری قابل پاک‌سازی است؛ شمارنده‌ها جداگانه در `stats.json` نگهداری می‌شوند.
 

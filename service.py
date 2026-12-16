@@ -26,10 +26,7 @@ def main() -> int:
         from app.service import run_engine
 
         print("Running PLC Logger engine in console mode (Ctrl+C to stop)")
-        try:
-            run_engine(threading.Event())
-        except KeyboardInterrupt:
-            pass
+        run_engine(threading.Event(), get_reason=lambda: "service_stop")
         return 0
     else:
         print("Usage: python service.py install|start|stop|remove|status|run")
